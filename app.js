@@ -236,6 +236,18 @@ function storageSetWithRetry(key,val,retriesLeft){
     return new Promise(function(res){setTimeout(res,500);}).then(function(){return storageSetWithRetry(key,val,retriesLeft-1);});
   });
 }
+// 把文字存成檔案下載（備份用）；在不允許下載的環境（例如 Claude 沙盒）會回傳 false
+function downloadTextFile(filename,text){
+  try{
+    var blob=new Blob([text],{type:"application/json"});
+    var url=URL.createObjectURL(blob);
+    var a=document.createElement("a");
+    a.href=url;a.download=filename;a.style.display="none";
+    document.body.appendChild(a);a.click();document.body.removeChild(a);
+    setTimeout(function(){URL.revokeObjectURL(url);},4000);
+    return true;
+  }catch(e){return false;}
+}
 // ── 自動歷史備份：每天第一次儲存前，先把「舊版本」留成當日快照（每個計畫最多留 7 份、最久 30 天）；
 //    覆蓋還原／刪除計畫前也會自動留底。索引存在 bk_index_v1，列表頁「🕘 歷史備份」從這裡讀取 ──
 var BK_INDEX_KEY="bk_index_v1";var BK_KEEP_PER_TRIP=7;var BK_MAX_AGE_DAYS=30;
@@ -1297,7 +1309,7 @@ export default function App(){
   var showHistoryS=useState(false);var showHistory=showHistoryS[0];var setShowHistory=showHistoryS[1];var historyListS=useState(null);var historyList=historyListS[0];var setHistoryList=historyListS[1];
   var showShareCodeS=useState(false);var showShareCode=showShareCodeS[0];var setShowShareCode=showShareCodeS[1];var shareCodeInputS=useState("");var shareCodeInput=shareCodeInputS[0];var setShareCodeInput=shareCodeInputS[1];var shareFetchingS=useState(false);var shareFetching=shareFetchingS[0];var setShareFetching=shareFetchingS[1];
   var shareInfoS=useState(null);var shareInfo=shareInfoS[0];var setShareInfo=shareInfoS[1];var shareExcludeDocsS=useState(true);var shareExcludeDocs=shareExcludeDocsS[0];var setShareExcludeDocs=shareExcludeDocsS[1];
-  var bkDoneRef=useRef({});var bkChainRef=useRef(Promise.resolve());
+  var importFileRef=useRef(null);var bkDoneRef=useRef({});var bkChainRef=useRef(Promise.resolve());
 
   var expensesS=useState([]);var expenses=expensesS[0];var setExpenses=expensesS[1];
   var expenseEditS=useState(null);var expenseEdit=expenseEditS[0];var setExpenseEdit=expenseEditS[1];
@@ -1772,9 +1784,10 @@ export default function App(){
     setShowExportSingle(true);
     buildSingleTripExport(t);
   }
-  function importAllFromText(){
+  function importAllFromText(textOverride){
     var data;
-    try{data=JSON.parse(importText);}catch(err){showAlertMsg("格式錯誤：貼上的內容不是合法的 JSON（"+err.message+"）");return;}
+    var rawText=(typeof textOverride==="string")?textOverride:importText;
+    try{data=JSON.parse(rawText);}catch(err){showAlertMsg("格式錯誤：貼上的內容不是合法的 JSON（"+err.message+"）");return;}
     try{
       if(data&&typeof data==="object"&&data.trips&&typeof data.trips==="object"&&Array.isArray(data.tripsIndex)){
         // 新格式：整批還原所有旅行計畫（會覆蓋目前所有計畫）
@@ -3257,6 +3270,7 @@ export default function App(){
             showAlertMsg("這個瀏覽器不支援自動複製，請改用手動方式：點一下文字框，全選後用長按選單複製。");
           }
         },style:{width:"100%",padding:"11px",borderRadius:10,border:"none",background:C.teal,color:C.white,cursor:"pointer",fontSize:13,fontWeight:700,marginTop:10}},"📋 複製備份內容（共 "+exportAllJson.length+" 字元）"):null,
+        (!exportAllLoading)?React.createElement("button",{onClick:function(){var ok=downloadTextFile("旅行備份_"+bkDateStr()+".json",exportAllJson);if(ok)showCopyToast("已下載備份檔（若沒看到，請到「檔案」App 的下載項目找）");else showAlertMsg("這個環境不允許直接下載檔案，請改用「複製備份內容」。");},style:{width:"100%",padding:"11px",minHeight:44,borderRadius:10,border:"1.5px solid "+C.teal,background:C.white,color:C.teal,cursor:"pointer",fontSize:13,fontWeight:700,marginTop:8}},"⬇️ 下載成備份檔（大檔案建議用這個）"):null,
         React.createElement("div",{style:{fontSize:11,color:C.mid,marginTop:6}},"若自動複製沒反應，也可以點文字框手動全選後長按複製。"))) : null,
 
     showHistory ? React.createElement("div",{style:{position:"fixed",inset:0,background:"rgba(78,85,92,.6)",zIndex:9000,display:"flex",alignItems:"center",justifyContent:"center",padding:16},onClick:function(e){if(e.target===e.currentTarget)setShowHistory(false);}},
@@ -3299,6 +3313,7 @@ export default function App(){
             showAlertMsg("這個瀏覽器不支援自動複製，請改用手動方式：點一下文字框，全選後用長按選單複製。");
           }
         },style:{width:"100%",padding:"11px",borderRadius:10,border:"none",background:C.teal,color:C.white,cursor:"pointer",fontSize:13,fontWeight:700,marginTop:10}},"📋 複製備份內容（共 "+exportSingleJson.length+" 字元）"):null,
+        (!exportSingleLoading)?React.createElement("button",{onClick:function(){var ok=downloadTextFile(((exportSingleTrip&&exportSingleTrip.name)?exportSingleTrip.name:"旅行")+"_備份_"+bkDateStr()+".json",exportSingleJson);if(ok)showCopyToast("已下載備份檔（若沒看到，請到「檔案」App 的下載項目找）");else showAlertMsg("這個環境不允許直接下載檔案，請改用「複製備份內容」。");},style:{width:"100%",padding:"11px",minHeight:44,borderRadius:10,border:"1.5px solid "+C.teal,background:C.white,color:C.teal,cursor:"pointer",fontSize:13,fontWeight:700,marginTop:8}},"⬇️ 下載成備份檔（大檔案建議用這個）"):null,
         React.createElement("div",{style:{marginTop:14,paddingTop:12,borderTop:"1px dashed "+C.border}},
           React.createElement("div",{style:{fontSize:13,fontWeight:700,color:C.navy,marginBottom:4}},"📲 分享給另一支手機"),
           React.createElement("div",{style:{fontSize:11,color:C.mid,lineHeight:1.6,marginBottom:8}},"產生 8 碼分享碼，7 天內有效，對方輸入或掃描就能還原，不用複製貼上。知道分享碼的人都能看到這個旅行，請只傳給信任的人。"),
@@ -3326,6 +3341,8 @@ export default function App(){
           React.createElement("button", {onClick:function(){setShowImport(false);setImportText("");}, style:{background:"none",border:"none",fontSize:22,cursor:"pointer",color:C.mid}}, "×")),
         React.createElement("div", {style:{fontSize:12,color:C.mid,marginBottom:8,lineHeight:1.6,whiteSpace:"pre-wrap"}}, "將備份內容貼到下方，系統會自動判斷格式：\n・單一計畫備份 → 還原成一個新計畫，不會動到任何現有資料\n・全部計畫備份 → 會整批覆蓋目前所有旅行計畫，請確認內容正確再還原"),
         React.createElement("textarea", {value:importText, onChange:function(e){setImportText(e.target.value);}, placeholder:"貼上備份 JSON…", style:{width:"100%",height:150,padding:"8px 10px",border:"1.5px solid "+C.border,borderRadius:10,fontSize:11,fontFamily:"monospace",boxSizing:"border-box",resize:"none",background:C.light,color:C.navy,outline:"none"}}),
+        React.createElement("button",{onClick:function(){if(importFileRef.current)importFileRef.current.click();},style:{width:"100%",padding:"11px",minHeight:44,borderRadius:10,border:"none",background:C.teal,color:C.white,cursor:"pointer",fontSize:13,fontWeight:700,marginTop:8}},"📁 選擇備份檔（.json）直接還原"),
+        React.createElement("input",{ref:importFileRef,type:"file",accept:".json,application/json,text/plain",style:{display:"none"},onChange:function(e){var f=e.target.files&&e.target.files[0];e.target.value="";if(!f)return;setSyncStatus("讀取檔案中…");var reader=new FileReader();reader.onload=function(ev){setSyncStatus("");importAllFromText(String(ev.target.result||""));};reader.onerror=function(){setSyncStatus("");showAlertMsg("檔案讀取失敗，請重新選擇。");};reader.readAsText(f,"utf-8");}}),
         React.createElement("button",{onClick:function(){
           if(navigator.clipboard&&navigator.clipboard.readText){
             navigator.clipboard.readText().then(function(text){if(text)setImportText(text);else showAlertMsg("剪貼簿目前沒有內容，請先複製備份內容。");}).catch(function(){showAlertMsg("自動貼上失敗，請改用長按選單手動貼上到上方文字框。");});

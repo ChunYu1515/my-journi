@@ -237,9 +237,9 @@ function storageSetWithRetry(key,val,retriesLeft){
   });
 }
 // 把文字存成檔案下載（備份用）；在不允許下載的環境（例如 Claude 沙盒）會回傳 false
-function downloadTextFile(filename,text){
+function downloadTextFile(filename,text,mime){
   try{
-    var blob=new Blob([text],{type:"application/json"});
+    var blob=new Blob([text],{type:mime||"application/json"});
     var url=URL.createObjectURL(blob);
     var a=document.createElement("a");
     a.href=url;a.download=filename;a.style.display="none";
@@ -248,6 +248,81 @@ function downloadTextFile(filename,text){
     return true;
   }catch(e){return false;}
 }
+// ── 每日摘要（離線可看的單檔 HTML／文字）──
+function escHtml(x){return String(x==null?"":x).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");}
+function parseHM(str){var m=/^\s*(\d{1,2})[:：](\d{2})/.exec(str||"");if(!m)return null;var h=Number(m[1]),mi=Number(m[2]);if(h>27||mi>59)return null;return h*60+mi;}
+function fmtHM(min){var m=((Math.round(min)%1440)+1440)%1440;var h=Math.floor(m/60),mm=m%60;return (h<10?"0":"")+h+":"+(mm<10?"0":"")+mm;}
+function parseOpenRange(text){
+  if(!text)return null;
+  var re=/(\d{1,2})[:：](\d{2})\s*[-–—~〜至到]\s*(\d{1,2})[:：](\d{2})/g,m,pairs=[];
+  while((m=re.exec(text))){pairs.push({o:Number(m[1])*60+Number(m[2]),c:Number(m[3])*60+Number(m[4])});}
+  if(!pairs.length)return null;
+  if(pairs.length>1){
+    var same=pairs.every(function(p){return p.o===pairs[0].o&&p.c===pairs[0].c;});
+    if(!same&&/週|周|星期|Mon|Tue|Wed|Thu|Fri|Sat|Sun/i.test(text))return null;
+  }
+  var o=pairs[0].o,c=pairs[pairs.length-1].c;
+  if(c<=o)c+=1440;
+  return {open:o,close:c};
+}
+function legMin(x){var n=parseFloat(x&&x.duration);if(isNaN(n)||n<=0)return 0;return (x.durationUnit==="小時")?n*60:n;}
+function connMinutes(conn){if(!conn)return 0;if(Array.isArray(conn.legs)&&conn.legs.length)return conn.legs.reduce(function(sum,l){return sum+legMin(l);},0);return legMin(conn);}
+function connModes(conn){var legs=(conn&&Array.isArray(conn.legs)&&conn.legs.length)?conn.legs:(conn?[conn]:[]);return legs.map(function(l){return l.transitMode||"";}).filter(Boolean).join("＋");}
+var WEEKDAY_ZH=["日","一","二","三","四","五","六"];
+function weekdayOf(ds){if(!ds)return "";var d=new Date(ds+"T00:00:00");return isNaN(d.getTime())?"":"（週"+WEEKDAY_ZH[d.getDay()]+"）";}
+function mdLabel(ds){return ds?Number(ds.slice(5,7))+"/"+Number(ds.slice(8,10)):"";}
+function planTimeText(it){
+  if(it.arrive==null)return "時間未定";
+  return fmtHM(it.arrive)+(it.end!=null?"–"+fmtHM(it.end):"")+((it.planned)?"":"（推算）")+(it.stayKnown?"":"（停留預估 60 分）");
+}
+function buildSummaryText(meta,plan){
+  var L=[];
+  L.push(meta.tripName+"　第 "+plan.day+" 天 "+mdLabel(plan.date)+weekdayOf(plan.date)+(plan.city?"　📍"+(plan.city.name||""):""));
+  plan.flights.forEach(function(x){L.push("✈️ "+(x.flightNo||x.airline||"航班")+"　"+(x.depAirport||"?")+" "+(x.depTime||"")+" → "+(x.arrAirport||"?")+" "+(x.arrTime||"")+(x.pnr?"　訂位 "+x.pnr:""));});
+  plan.transfers.forEach(function(t){L.push("🚆 "+(t.trainNo?t.trainNo+"　":"")+(t.mode||"")+"　"+(t.depStation||"")+" "+(t.depTime||"")+" → "+(t.arrStation||"")+" "+(t.arrTime||"")+(t.seat?"　座位 "+t.seat:""));});
+  plan.items.forEach(function(it,i){
+    if(i>0&&it.travelMin>0)L.push("　↓ "+(it.travelModes||"移動")+" 約 "+Math.round(it.travelMin)+" 分");
+    L.push((i+1)+". "+planTimeText(it)+"　"+it.loc.name+(it.loc.hours?"（"+it.loc.hours+"）":"")+(it.loc.notes?"　"+it.loc.notes:""));
+  });
+  plan.lodging.forEach(function(l){L.push("🏨 "+l.name+((l.checkIn||l.checkOut)?"　入住 "+(l.checkIn||"—")+" / 退房 "+(l.checkOut||"—"):""));});
+  if(plan.city&&plan.city.lodging)L.push("🏨 住宿："+plan.city.lodging);
+  plan.wish.forEach(function(w){L.push("🛍️ 記得買："+w.name);});
+  plan.warnings.forEach(function(w){L.push(w);});
+  return L.join("\n");
+}
+function buildSummaryHtml(meta,plans){
+  var h=[];
+  h.push('<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+escHtml(meta.tripName)+' 行程摘要</title><style>');
+  h.push('body{font-family:-apple-system,"PingFang TC","Noto Sans TC","Microsoft JhengHei",sans-serif;margin:0;background:#F6F4EE;color:#2F3A45;line-height:1.65}.wrap{max-width:720px;margin:0 auto;padding:16px}h1{font-size:20px;margin:6px 0}.sub{color:#7A8794;font-size:12px}.nav{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0}.nav a{background:#fff;border:1px solid #D8DEE3;border-radius:16px;padding:4px 10px;font-size:12px;color:#2F3A45;text-decoration:none}.day{background:#fff;border-radius:14px;padding:14px;margin:14px 0;page-break-inside:avoid}.day h2{font-size:16px;margin:0 0 8px}.chip{display:block;background:#EEF5F4;border-radius:8px;padding:6px 10px;margin:6px 0;font-size:13px}.warn{background:#FFF3E0;color:#9A5A00;border-radius:8px;padding:6px 10px;margin:6px 0;font-size:13px}.item{border-top:1px solid #EDF0F2;padding:8px 0}.time{font-weight:700;color:#4A7C7A;font-size:13px}.name{font-weight:700}.tag{font-size:11px;color:#7A8794}.travel{color:#7A8794;font-size:12px;padding:2px 0 2px 12px}.note{font-size:12px;color:#55616D;white-space:pre-wrap}a.map{font-size:12px;color:#2B6CB0}@media print{body{background:#fff}.nav{display:none}.day{border:1px solid #ccc}}');
+  h.push('</style></head><body><div class="wrap">');
+  h.push('<h1>'+escHtml(meta.tripName)+'</h1><div class="sub">離線行程摘要・產生於 '+escHtml(meta.generated)+'・地圖連結需要網路才能開啟</div>');
+  if(meta.flightsHtml)h.push('<div class="day"><h2>✈️ 航班一覽</h2>'+meta.flightsHtml+'</div>');
+  h.push('<div class="nav">'+plans.map(function(p){return '<a href="#d'+p.day+'">第'+p.day+'天 '+escHtml(mdLabel(p.date))+'</a>';}).join("")+'</div>');
+  plans.forEach(function(plan){
+    h.push('<div class="day" id="d'+plan.day+'"><h2>第 '+plan.day+' 天　'+escHtml(mdLabel(plan.date)+weekdayOf(plan.date))+(plan.city?'　📍'+escHtml(plan.city.name||""):"")+'</h2>');
+    plan.flights.forEach(function(x){h.push('<span class="chip">✈️ '+escHtml((x.flightNo||x.airline||"航班")+"　"+(x.depAirport||"?")+" "+(x.depTime||"")+" → "+(x.arrAirport||"?")+" "+(x.arrTime||"")+(x.pnr?"　訂位 "+x.pnr:"")+(x.segNote?"　"+x.segNote:""))+'</span>');});
+    plan.transfers.forEach(function(t){h.push('<span class="chip">🚆 '+escHtml((t.trainNo?t.trainNo+"　":"")+(t.mode||"")+"　"+(t.depStation||"")+" "+(t.depTime||"")+" → "+(t.arrStation||"")+" "+(t.arrTime||"")+(t.seat?"　座位 "+t.seat:""))+'</span>');});
+    plan.warnings.forEach(function(w){h.push('<div class="warn">'+escHtml(w)+'</div>');});
+    plan.items.forEach(function(it,i){
+      var l=it.loc;
+      if(i>0&&it.travelMin>0)h.push('<div class="travel">↓ '+escHtml((it.travelModes||"移動")+" 約 "+Math.round(it.travelMin)+" 分")+'</div>');
+      h.push('<div class="item"><div class="time">'+escHtml(planTimeText(it))+'</div><div><span class="name">'+escHtml(l.name)+'</span> <span class="tag">'+escHtml(l.mainCat||"")+(l.subCat?"・"+escHtml(l.subCat):"")+'</span></div>');
+      if(l.hours)h.push('<div class="note">⏰ '+escHtml(l.hours)+'</div>');
+      if(l.notes)h.push('<div class="note">'+escHtml(l.notes)+'</div>');
+      if(l.estCost)h.push('<div class="note">💰 預估 '+escHtml((l.estCurrency||"")+" "+l.estCost)+'</div>');
+      if(l.gmapUrl&&/^https?:/.test(l.gmapUrl))h.push('<a class="map" href="'+escHtml(l.gmapUrl)+'">📍 開地圖</a>');
+      h.push('</div>');
+    });
+    if(!plan.items.length)h.push('<div class="note">這天還沒有排行程</div>');
+    plan.lodging.forEach(function(l){h.push('<span class="chip">🏨 '+escHtml(l.name+((l.checkIn||l.checkOut)?"　入住 "+(l.checkIn||"—")+" / 退房 "+(l.checkOut||"—"):""))+'</span>');});
+    if(plan.city&&plan.city.lodging)h.push('<span class="chip">🏨 住宿：'+escHtml(plan.city.lodging)+'</span>');
+    plan.wish.forEach(function(w){h.push('<span class="chip">🛍️ 記得買：'+escHtml(w.name)+'</span>');});
+    h.push('</div>');
+  });
+  h.push('</div></body></html>');
+  return h.join("");
+}
+
 // ── 唯讀分享連結：分享內容存在 shared_trips/view_<碼>，任何人拿到連結都能讀、只有分享者能改 ──
 function genViewCode(){
   var out="";var arr=null;
@@ -324,7 +399,7 @@ function sequentialStorageWrites(items){
   return next();
 }
 
-function makeTripData(name){return {tripName:name||"新旅行計畫",startDate:"",endDate:"",totalDays:3,friends:[{id:uid(),name:""},{id:uid(),name:""}],locs:[],connectors:{},flights:{outbound:{},inbound:{}},wishlist:[],documents:{},docFolders:["出入境資料","機票","訂房明細","簽證","其他"],packing:{essential:[],other:[]},destinationCity:"",cities:[],transfers:[],expenses:ensureBudgetPresets([])};}
+function makeTripData(name){return {tripName:name||"新旅行計畫",startDate:"",endDate:"",totalDays:3,friends:[{id:uid(),name:""},{id:uid(),name:""}],locs:[],connectors:{},flights:{outbound:{},inbound:{}},wishlist:[],documents:{},docFolders:["出入境資料","機票","訂房明細","簽證","其他"],packing:{essential:[],other:[]},destinationCity:"",cities:[],transfers:[],budgetCaps:{total:"",cities:{}},expenses:ensureBudgetPresets([])};}
 var DOC_FOLDERS=["出入境資料","機票","訂房明細","簽證","其他"];
 // 確保每個旅行計畫的記帳簿裡都有「機票」「住宿」這兩個預設項目（沒有才補，已存在的不會重複新增或覆蓋內容）
 function ensureBudgetPresets(expenses){
@@ -993,6 +1068,8 @@ function EditModal(props){
   var hoS=useState(spot.hours||"");var hours=hoS[0];var setHours=hoS[1];
   var ciS=useState(spot.checkIn||"");var checkIn=ciS[0];var setCheckIn=ciS[1];
   var coS=useState(spot.checkOut||"");var checkOut=coS[0];var setCheckOut=coS[1];
+  var ptS=useState(spot.planTime||"");var planTime=ptS[0];var setPlanTime=ptS[1];
+  var smS=useState(spot.stayMin!=null?String(spot.stayMin):"");var stayMin=smS[0];var setStayMin=smS[1];
   var laS=useState(spot.lat!=null?String(spot.lat):"");var latStr=laS[0];var setLatStr=laS[1];
   var lgS=useState(spot.lng!=null?String(spot.lng):"");var lngStr=lgS[0];var setLngStr=lgS[1];
   var gmS=useState(spot.gmapUrl||"");var gmapUrl=gmS[0];var setGmapUrl=gmS[1];
@@ -1027,7 +1104,7 @@ function EditModal(props){
   function toggleBrandInFloor(floorId,brandId){setFloors(function(f){return f.map(function(fl){return fl.id===floorId?Object.assign({},fl,{brands:fl.brands.map(function(b){return b.id===brandId?Object.assign({},b,{checked:!b.checked}):b;})}):fl;});});}
   function removeBrandFromFloor(floorId,brandId){setFloors(function(f){return f.map(function(fl){return fl.id===floorId?Object.assign({},fl,{brands:fl.brands.filter(function(b){return b.id!==brandId;})}):fl;});});}
   var mode=getTimeMode(mainCat),tl=timeModeLabel(mode);
-  function doSave(){var latN=latStr?parseFloat(latStr):null,lngN=lngStr?parseFloat(lngStr):null;var ecN=estCost?parseFloat(estCost):null;onSave(Object.assign({},spot,{name:name,mainCat:mainCat,subCat:subCat,addedBy:addedBy,notes:notes,hours:hours,checkIn:checkIn,checkOut:checkOut,image:image,lat:latN&&!isNaN(latN)?latN:null,lng:lngN&&!isNaN(lngN)?lngN:null,gmapUrl:gmapUrl,estCost:ecN&&!isNaN(ecN)?ecN:null,estCurrency:estCurrency,costUnit:costUnit,floor:null,floors:floors,brands:null}));}
+  function doSave(){var latN=latStr?parseFloat(latStr):null,lngN=lngStr?parseFloat(lngStr):null;var ecN=estCost?parseFloat(estCost):null;onSave(Object.assign({},spot,{name:name,mainCat:mainCat,subCat:subCat,addedBy:addedBy,notes:notes,hours:hours,checkIn:checkIn,checkOut:checkOut,image:image,lat:latN&&!isNaN(latN)?latN:null,lng:lngN&&!isNaN(lngN)?lngN:null,gmapUrl:gmapUrl,estCost:ecN&&!isNaN(ecN)?ecN:null,estCurrency:estCurrency,costUnit:costUnit,floor:null,floors:floors,brands:null,planTime:planTime,stayMin:(stayMin&&!isNaN(parseFloat(stayMin))&&parseFloat(stayMin)>0)?parseFloat(stayMin):null}));}
   return React.createElement(React.Fragment,null,
     showConfirm?React.createElement(ConfirmDialog,{msg:"確定要刪除「"+spot.name+"」？",onOk:function(){onDelete(spot.id);},onCancel:function(){setShowConfirm(false);}}):null,
     React.createElement("div",{style:{position:"fixed",inset:0,background:"rgba(78,85,92,.5)",zIndex:3000,display:"flex",alignItems:"flex-end",justifyContent:"center"},onClick:function(e){if(e.target===e.currentTarget)onClose();}},
@@ -1042,6 +1119,9 @@ function EditModal(props){
             React.createElement("div",{style:{display:"flex",flexWrap:"wrap",gap:6,marginBottom:8}},CATS.map(function(c){var a=c===mainCat;return React.createElement("button",{key:c,onClick:function(){setMainCat(c);setSubCat("");},style:{display:"inline-flex",alignItems:"center",gap:5,padding:"5px 11px 5px 7px",borderRadius:20,border:"2px solid "+(a?CAT_COLOR[c]:C.border),background:a?CAT_BG[c]:C.light,color:CAT_COLOR[c]||C.teal,fontSize:12,cursor:"pointer",fontWeight:a?700:400}},React.createElement("span",{dangerouslySetInnerHTML:{__html:makeSvgIcon(c,CAT_COLOR[c]||C.teal,14)}}),c);})),
             SUB[mainCat]&&SUB[mainCat].length>0?React.createElement("div",{style:{display:"flex",flexWrap:"wrap",gap:6,marginBottom:8}},SUB[mainCat].map(function(s){var a=s===subCat;return React.createElement("button",{key:s,onClick:function(){setSubCat(a?"":s);},style:{padding:"3px 11px",borderRadius:14,border:"1.5px solid "+(a?C.teal:C.border),background:a?C.skyblue:C.white,color:a?C.navy:C.mid,fontSize:11,cursor:"pointer"}},s);})):null,
             React.createElement("input",{value:subCat,onChange:function(e){setSubCat(e.target.value);},placeholder:"自由輸入次分類…",style:Object.assign({},INP,{fontSize:12,padding:"6px 10px"})})),
+          mode!=="checkin"?React.createElement("div",{style:{background:C.white,borderRadius:14,padding:13,display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}},
+            React.createElement("div",null,React.createElement("div",{style:{fontSize:12,color:C.mid,marginBottom:4,fontWeight:600}},"預計抵達（選填）"),React.createElement("input",{type:"time",value:planTime,onChange:function(e){setPlanTime(e.target.value);},style:INP})),
+            React.createElement("div",null,React.createElement("div",{style:{fontSize:12,color:C.mid,marginBottom:4,fontWeight:600}},"預計停留（分鐘）"),React.createElement("input",{type:"number",min:"0",inputMode:"numeric",value:stayMin,onChange:function(e){setStayMin(e.target.value);},placeholder:"60",style:INP}))):null,
           React.createElement("div",{style:{background:C.white,borderRadius:14,padding:13,display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}},
             React.createElement("div",null,React.createElement("div",{style:{fontSize:12,color:C.mid,marginBottom:4,fontWeight:600}},"新增者"),React.createElement("select",{value:addedBy,onChange:function(e){setAddedBy(e.target.value);},style:INP},React.createElement("option",{value:""},"選擇"),named.map(function(f){return React.createElement("option",{key:f.id,value:f.name},f.name);}))),
             mode!=="checkin"?React.createElement("div",null,React.createElement("div",{style:{fontSize:12,color:C.mid,marginBottom:4,fontWeight:600}},tl.single),React.createElement("input",{value:hours,onChange:function(e){setHours(e.target.value);},style:INP})):null),
@@ -1380,6 +1460,7 @@ export default function App(){
   var packingS=useState({essential:[],other:[]});var packing=packingS[0];var setPacking=packingS[1];
   var destinationCityS=useState("");var destinationCity=destinationCityS[0];var setDestinationCity=destinationCityS[1];
   var citiesS=useState([]);var cities=citiesS[0];var setCities=citiesS[1];var showCitiesS=useState(false);var showCities=showCitiesS[0];var setShowCities=showCitiesS[1];
+  var budgetCapsS=useState({total:"",cities:{}});var budgetCaps=budgetCapsS[0];var setBudgetCaps=budgetCapsS[1];
   var transfersS=useState([]);var transfers=transfersS[0];var setTransfers=transfersS[1];var editTransferS=useState(null);var editTransfer=editTransferS[0];var setEditTransfer=editTransferS[1];var transferImgRef=useRef(null);
   var showRouteS=useState(false);var showRoute=showRouteS[0];var setShowRoute=showRouteS[1];var budgetViewS=useState("all");var budgetView=budgetViewS[0];var setBudgetView=budgetViewS[1];
   var showHistoryS=useState(false);var showHistory=showHistoryS[0];var setShowHistory=showHistoryS[1];var historyListS=useState(null);var historyList=historyListS[0];var setHistoryList=historyListS[1];
@@ -1389,6 +1470,7 @@ export default function App(){
   var importFileRef=useRef(null);var bkDoneRef=useRef({});var bkChainRef=useRef(Promise.resolve());
 
   var personalConfirmS=useState(null);var personalConfirm=personalConfirmS[0];var setPersonalConfirm=personalConfirmS[1];
+  var dayOverviewS=useState(null);var dayOverview=dayOverviewS[0];var setDayOverview=dayOverviewS[1];
   var removeDayConfirmS=useState(null);var removeDayConfirm=removeDayConfirmS[0];var setRemoveDayConfirm=removeDayConfirmS[1];
   var expensesS=useState([]);var expenses=expensesS[0];var setExpenses=expensesS[1];
   var expenseEditS=useState(null);var expenseEdit=expenseEditS[0];var setExpenseEdit=expenseEditS[1];
@@ -1534,7 +1616,8 @@ export default function App(){
             var col=info.level==="bad"?"#FFB3B3":(info.level==="tight"?"#FFD59A":(info.level==="overnight"?"#CFE3FF":"rgba(255,255,255,.8)"));
             nodes.push(React.createElement("div",{key:"lo"+sg.id,style:{background:"rgba(255,255,255,.12)",borderRadius:8,padding:"6px 10px",margin:"2px 0 8px",fontSize:11,color:col,fontWeight:600,lineHeight:1.6}},
               info.text,
-              info.warns.map(function(w,wi){return React.createElement("div",{key:wi,style:{color:"#FFD59A",fontWeight:500}},w);})));
+              info.warns.map(function(w,wi){return React.createElement("div",{key:wi,style:{color:"#FFD59A",fontWeight:500}},w);}),
+              (info.level==="overnight")?layoverCityEl(prev,sg):null));
           }
         }
       }
@@ -1548,7 +1631,7 @@ export default function App(){
   function showCopyToast(msg){setCopyToast(msg);setTimeout(function(){setCopyToast(null);},1800);}
 
   // ── 把當前計畫 state 打包成物件 ──
-  function packCurrentTrip(){return {tripName:tripName,startDate:startDate,endDate:endDate,totalDays:totalDays,friends:friends,locs:locs,connectors:connectors,flights:flights,wishlist:wishlist,documents:documents,docFolders:docFolders,packing:packing,destinationCity:destinationCity,cities:cities,transfers:transfers,expenses:expenses};}
+  function packCurrentTrip(){return {tripName:tripName,startDate:startDate,endDate:endDate,totalDays:totalDays,friends:friends,locs:locs,connectors:connectors,flights:flights,wishlist:wishlist,documents:documents,docFolders:docFolders,packing:packing,destinationCity:destinationCity,cities:cities,transfers:transfers,budgetCaps:budgetCaps,expenses:expenses};}
 
   // ── 把計畫物件展開到 state ──
   function unpackTrip(data){
@@ -1559,6 +1642,7 @@ export default function App(){
     setWishlist(data.wishlist||[]);setDocuments(data.documents||{});setDocFolders(data.docFolders&&data.docFolders.length?data.docFolders:DOC_FOLDERS.slice());setPacking(data.packing||{essential:[],other:[]});
     setDestinationCity(data.destinationCity||"");setCities(Array.isArray(data.cities)?data.cities:[]);setTransfers(Array.isArray(data.transfers)?data.transfers:[]);setEditTransfer(null);setShowCities(false);setShowRoute(false);setBudgetView("all");
     setExpenses(ensureBudgetPresets(data.expenses));
+    setBudgetCaps((data.budgetCaps&&typeof data.budgetCaps==="object")?{total:data.budgetCaps.total||"",cities:data.budgetCaps.cities||{}}:{total:"",cities:{}});
     setActiveDay(1);setView("plan");setSelectedId(null);setCurrentUID(pickMeId(data.friends));
     setShowFriends(false);closeFlights();
     setShowWishlist(false);setShowDocuments(false);setShowPacking(false);setShowExchange(false);setShowToolsMenu(false);
@@ -1642,13 +1726,13 @@ export default function App(){
     if(viewerMode)return;
     if(!isLoadedRef.current)return;
     if(switchingRef.current)return;
-    var snap=JSON.stringify({tripName:tripName,startDate:startDate,endDate:endDate,totalDays:totalDays,locs:locs,connectors:connectors,friends:friends,flights:flights,wishlist:wishlist,documents:documents,docFolders:docFolders,packing:packing,destinationCity:destinationCity,cities:cities,transfers:transfers,expenses:expenses});
+    var snap=JSON.stringify({tripName:tripName,startDate:startDate,endDate:endDate,totalDays:totalDays,locs:locs,connectors:connectors,friends:friends,flights:flights,wishlist:wishlist,documents:documents,docFolders:docFolders,packing:packing,destinationCity:destinationCity,cities:cities,transfers:transfers,budgetCaps:budgetCaps,expenses:expenses});
     if(snap===lastSnapRef.current)return;
     userEditedRef.current=true;
     setSyncStatus("儲存中…");
     var savingTripId=currentTripId;
     var timer=setTimeout(function(){
-      var data={tripName:tripName,startDate:startDate,endDate:endDate,totalDays:totalDays,locs:locs,connectors:connectors,friends:friends,flights:flights,wishlist:wishlist,documents:documents,docFolders:docFolders,packing:packing,destinationCity:destinationCity,cities:cities,transfers:transfers,expenses:expenses};
+      var data={tripName:tripName,startDate:startDate,endDate:endDate,totalDays:totalDays,locs:locs,connectors:connectors,friends:friends,flights:flights,wishlist:wishlist,documents:documents,docFolders:docFolders,packing:packing,destinationCity:destinationCity,cities:cities,transfers:transfers,budgetCaps:budgetCaps,expenses:expenses};
       saveCurrentTrip(data,savingTripId);
       lastSnapRef.current=snap;userEditedRef.current=false;
       setSyncStatus("✓ 已同步");setTimeout(function(){setSyncStatus("");},2000);
@@ -1657,7 +1741,7 @@ export default function App(){
     // 清除函式：只要這個 effect 因為任何原因要重新執行（切換計畫、刪除計畫…）或元件卸載，
     // 一定會先跑這裡，確保「上一支計畫」殘留的計時器不會在背景延遲寫回、造成幽靈資料或覆蓋新資料。
     return function(){clearTimeout(timer);};
-  },[tripName,startDate,endDate,totalDays,locs,connectors,friends,flights,wishlist,documents,docFolders,packing,destinationCity,cities,transfers,expenses]);
+  },[tripName,startDate,endDate,totalDays,locs,connectors,friends,flights,wishlist,documents,docFolders,packing,destinationCity,cities,transfers,budgetCaps,expenses]);
 
   // ── 切換計畫 ──
   function switchTrip(targetId){
@@ -1796,6 +1880,7 @@ export default function App(){
     var d=Object.assign({},data);
     delete d._bk;
     d.documents={};d.expenses=[];   // 護照／證件圖片與記帳簿不分享
+    delete d.budgetCaps;            // 預算上限也不分享
     // 分享連結任何人拿到都能看，所以訂位代號、座位、車票／訂位截圖（常有 QR code）也不放進分享內容
     if(d.flights&&typeof d.flights==="object"){
       var fl=Object.assign({},d.flights);
@@ -2123,6 +2208,7 @@ export default function App(){
           destinationCity:data.destinationCity||"",
           cities:Array.isArray(data.cities)?data.cities:[],
           transfers:Array.isArray(data.transfers)?data.transfers:[],
+          budgetCaps:(data.budgetCaps&&typeof data.budgetCaps==="object")?data.budgetCaps:{total:"",cities:{}},
           expenses:ensureBudgetPresets(Array.isArray(data.expenses)?data.expenses:[])
         };
         setSingleRestorePending(restoredData);
@@ -2405,6 +2491,167 @@ export default function App(){
     if(im.cut.length)lines.push("・城市「"+im.cut.map(function(c){return c.name||"（未命名）";}).join("、")+"」的結束日會改成第 "+next+" 天");
     setRemoveDayConfirm({next:next,msg:lines.join("\n")});
   }
+  // ── 過夜轉機 → 城市段；城市與航班日期對照 ──
+  function mdOf(ds){return ds?Number(ds.slice(5,7))+"/"+Number(ds.slice(8,10)):"";}
+  function layoverPlace(prev,sg){return ((prev.arrAirport||sg.depAirport)||"").trim().toUpperCase();}
+  function layoverCityExists(place){return !!place&&cities.some(function(c){return (c.name||"").trim().toUpperCase()===place;});}
+  function createLayoverCity(prev,sg){
+    var place=layoverPlace(prev,sg);
+    if(!startDate){showAlertMsg("請先設定旅行出發日期，才能把轉機日期換算成第幾天。");return;}
+    function dayOf(ds){if(!ds)return null;return Math.round((new Date(ds+"T00:00:00")-new Date(startDate+"T00:00:00"))/864e5)+1;}
+    var a=dayOf(prev.arrDate),z=dayOf(sg.depDate);
+    if(a==null||z==null||isNaN(a)||isNaN(z)){showAlertMsg("這兩段航班的抵達／出發日期還沒填完整。");return;}
+    if(z<a)z=a;
+    if(z<1||a>totalDays){showAlertMsg("轉機日期（第 "+a+"～"+z+" 天）不在旅行天數範圍內。請先把旅行日期調整到涵蓋轉機那天。");return;}
+    a=Math.max(1,a);z=Math.min(totalDays,z);
+    var cur=cities.length?(cities[cities.length-1].currency||"TWD"):"TWD";
+    setCities(function(arr){return arr.concat([{id:uid(),name:place||"轉機城市",country:"",startDay:a,endDay:z,currency:cur,lodging:""}]);});
+    closeFlights();setShowCities(true);
+    showCopyToast("已建立「"+(place||"轉機城市")+"」城市段（第 "+a+"～"+z+" 天），請補上住宿與城市名");
+  }
+  function layoverCityEl(prev,sg){
+    var place=layoverPlace(prev,sg);
+    if(layoverCityExists(place))return React.createElement("div",{style:{marginTop:4,fontSize:11,color:"#BFE8C8",fontWeight:600}},"✅ 已有「"+place+"」城市段");
+    return React.createElement("button",{onClick:function(){createLayoverCity(prev,sg);},style:{marginTop:6,padding:"7px 10px",minHeight:34,borderRadius:8,border:"none",background:"rgba(255,255,255,.92)",color:C.navy,fontSize:11,fontWeight:700,cursor:"pointer"}},"🏙️ 建立「"+(place||"轉機")+"」城市段（可排住宿與預算）");
+  }
+  function flightCityPair(a,b){
+    if(!startDate)return null;
+    if(findTransfer(a.id,b.id))return {ok:true,text:"✅ 已填城市間交通"};
+    var segs=getFlightSegments(flights);
+    var depDs=getDayDateStr(Number(a.endDay)),arrDs=getDayDateStr(Number(b.startDay));
+    var fl=segs.filter(function(x){return (x.depDate&&(x.depDate===depDs||x.depDate===arrDs))||(x.arrDate&&x.arrDate===arrDs);});
+    if(fl.length)return {ok:true,text:"✅ 這段有航班："+fl.map(function(x){return (x.flightNo||x.airline||"航班")+" "+mdOf(x.depDate);}).join("、")};
+    return {ok:false,text:"⚠️ "+mdOf(depDs)+(depDs!==arrDs?"～"+mdOf(arrDs):"")+" 沒有填城市間交通，也沒有當天的航班"};
+  }
+  function pairStatusEl(a,b){
+    var r=flightCityPair(a,b);
+    if(!r)return null;
+    return React.createElement("div",{style:{fontSize:10,color:r.ok?"#4C8A64":"#B26A00",marginTop:4,lineHeight:1.5}},r.text);
+  }
+  function flightCityIssues(){
+    var out=[];
+    if(!startDate||!cities.length)return out;
+    var segs=getFlightSegments(flights),sc=sortedCities();
+    var outs=segs.filter(function(x){return x.dir!=="in";}),ins=segs.filter(function(x){return x.dir==="in";});
+    if(outs.length){
+      var lo=outs[outs.length-1],exp=getDayDateStr(Number(sc[0].startDay));
+      if(lo.arrDate&&exp&&lo.arrDate!==exp)out.push("去程最後一段在 "+mdOf(lo.arrDate)+" 抵達，但第一個城市「"+(sc[0].name||"?")+"」從 "+mdOf(exp)+" 開始");
+    }
+    if(ins.length){
+      var fi=ins[0],last=sc[sc.length-1],exp2=getDayDateStr(Number(last.endDay));
+      if(fi.depDate&&exp2&&fi.depDate!==exp2)out.push("回程第一段在 "+mdOf(fi.depDate)+" 起飛，但最後一個城市「"+(last.name||"?")+"」到 "+mdOf(exp2)+" 結束");
+    }
+    return out;
+  }
+  // ── 預算上限（每人、台幣）：總預算與每個城市各自設定，快超過變橘色、超過變紅色 ──
+  function capNum(v){var n=parseFloat(v);return (isNaN(n)||n<=0)?0:n;}
+  function setCapTotal(v){setBudgetCaps(function(c){return Object.assign({},c,{total:v});});}
+  function setCapCity(id,v){setBudgetCaps(function(c){var m=Object.assign({},c.cities||{});m[id]=v;return Object.assign({},c,{cities:m});});}
+  function cityPerPersonOf(b,gid){
+    var bc=(b.byCity&&b.byCity[gid])||{};
+    var bp=(b.byCityP&&b.byCityP[gid])||{all:{},mine:{}};
+    var per=0;
+    BUCKET_META.forEach(function(m){if(m.k==="shopping")return;var v=bc[m.k]||0;var pa=bp.all[m.k]||0,pm=bp.mine[m.k]||0;per+=b.haveMe?((v-pa)/b.perPersonCount+pm):(v/b.perPersonCount);});
+    return per;
+  }
+  function overCapAny(){
+    var caps=budgetCaps||{total:"",cities:{}};
+    var hasCap=capNum(caps.total)>0||Object.keys(caps.cities||{}).some(function(k){return capNum(caps.cities[k])>0;});
+    if(!hasCap)return false;
+    var b=computeBudgetByCategory();
+    if(capNum(caps.total)>0&&b.totalPerPerson>capNum(caps.total))return true;
+    return cities.some(function(c){var cap=capNum((caps.cities||{})[c.id]);return cap>0&&cityPerPersonOf(b,c.id)>cap;});
+  }
+  function capBarEl(label,capVal,used,onChange){
+    var cap=capNum(capVal),pct=cap?used/cap:0;
+    var col=pct>1?"#C55":(pct>=0.8?"#C07A3A":"#5A9A7A");
+    return React.createElement("div",{style:{marginTop:8}},
+      React.createElement("div",{style:{display:"flex",alignItems:"center",gap:6}},
+        React.createElement("span",{style:{fontSize:11,color:C.mid,flexShrink:0}},label),
+        React.createElement("input",{type:"number",min:"0",inputMode:"decimal",value:capVal||"",placeholder:"不設上限",onChange:function(e){onChange(e.target.value);},style:{flex:1,minWidth:0,padding:"6px 8px",border:"1.5px solid "+C.border,borderRadius:8,fontSize:12,boxSizing:"border-box",background:C.light,color:C.navy,outline:"none",minHeight:32}}),
+        React.createElement("span",{style:{fontSize:11,color:C.mid}},"NT$")),
+      cap?React.createElement("div",{style:{marginTop:6}},
+        React.createElement("div",{style:{height:8,borderRadius:4,background:"#E4E8EB",overflow:"hidden"}},React.createElement("div",{style:{width:Math.min(100,pct*100)+"%",height:"100%",background:col}})),
+        React.createElement("div",{style:{fontSize:11,marginTop:3,color:col,fontWeight:600}},pct>1?("🔴 超出上限 NT$ "+(used-cap).toFixed(0)+"（已用 "+Math.round(pct*100)+"%）"):("已用 "+Math.round(pct*100)+"%，還剩 NT$ "+(cap-used).toFixed(0)))):null);
+  }
+  // ── 每日總覽：時間軸＋時間衝突檢查 ──
+  function buildDayPlan(d){
+    var full=dayLocs(d);
+    var plan={day:d,date:getDayDateStr(d),city:cityOfDay(d),items:[],warnings:[],flights:[],transfers:[],lodging:[],wish:[],anyTime:false};
+    var live=full.filter(function(l){return l.status!=="skipped";});
+    plan.lodging=live.filter(function(l){return l.mainCat==="住宿";});
+    var tl=live.filter(function(l){return l.mainCat!=="住宿";});
+    function idxOf(l){for(var i=0;i<full.length;i++){if(full[i].id===l.id)return i;}return -1;}
+    function travel(a,b){var ia=idxOf(a),ib=idxOf(b);if(ia<0||ib!==ia+1)return {min:0,modes:""};var c=connectors[connKeyPair(a.id,b.id)];return {min:connMinutes(c),modes:connModes(c)};}
+    var cursor=null;
+    tl.forEach(function(l,i){
+      var mode=getTimeMode(l.mainCat);
+      var pt=parseHM(l.planTime);
+      if(pt==null&&mode==="schedule")pt=parseHM(l.hours);
+      var tr=i>0?travel(tl[i-1],l):{min:0,modes:""};
+      var arrive=(pt!=null)?pt:((cursor!=null)?cursor+tr.min:null);
+      var stay=parseFloat(l.stayMin);
+      var stayKnown=!isNaN(stay)&&stay>0;
+      var end=(arrive!=null)?arrive+(stayKnown?stay:60):null;
+      cursor=end;
+      if(pt!=null)plan.anyTime=true;
+      plan.items.push({loc:l,arrive:arrive,end:end,stayKnown:stayKnown,planned:pt!=null,travelMin:tr.min,travelModes:tr.modes});
+    });
+    function warn(t){plan.warnings.push(t);}
+    plan.items.forEach(function(it,i){
+      var l=it.loc,nm="「"+l.name+"」";
+      if(it.arrive!=null&&getTimeMode(l.mainCat)==="hours"){
+        var r=parseOpenRange(l.hours);
+        if(r){
+          if(it.arrive<r.open)warn("⏰ "+nm+"預計 "+fmtHM(it.arrive)+" 抵達，但 "+fmtHM(r.open)+" 才開門");
+          else if(it.arrive>=r.close)warn("🚫 "+nm+"預計 "+fmtHM(it.arrive)+" 抵達，已經過了關門時間 "+fmtHM(r.close));
+          else if(it.stayKnown&&it.end>r.close)warn("⚠️ "+nm+"預計待到 "+fmtHM(it.end)+"，但 "+fmtHM(r.close)+" 就關門");
+        }
+      }
+      var nx=plan.items[i+1];
+      if(nx&&it.planned&&nx.planned&&nx.arrive<it.arrive)warn("⚠️ 時間順序顛倒："+nm+"預計 "+fmtHM(it.arrive)+"，排在它後面的「"+nx.loc.name+"」卻預計 "+fmtHM(nx.arrive));
+      else if(nx&&it.stayKnown&&it.end!=null&&nx.planned&&it.end+nx.travelMin>nx.arrive)warn("⚠️ 趕不及："+nm+"約 "+fmtHM(it.end)+" 結束，到「"+nx.loc.name+"」還要約 "+Math.round(nx.travelMin)+" 分鐘，但預計 "+fmtHM(nx.arrive)+" 就要抵達");
+    });
+    if(plan.date){
+      getFlightSegments(flights).forEach(function(x){if(x.depDate===plan.date||x.arrDate===plan.date)plan.flights.push(x);});
+      plan.flights.forEach(function(x){
+        var label=x.flightNo||x.airline||"航班";
+        var dt=(x.depDate===plan.date)?parseHM(x.depTime):null;
+        var at=(x.arrDate===plan.date)?parseHM(x.arrTime):null;
+        plan.items.forEach(function(it){
+          if(it.arrive==null)return;
+          if(dt!=null&&it.arrive<dt&&it.end>dt-180)warn("✈️ "+label+" "+x.depTime+" 起飛，建議 "+fmtHM(dt-180)+" 前就到機場，但「"+it.loc.name+"」排到 "+fmtHM(it.end));
+          if(at!=null&&it.arrive<at+60&&(dt==null||it.arrive>=dt))warn("✈️ "+label+" 預計 "+x.arrTime+" 抵達，「"+it.loc.name+"」卻排在 "+fmtHM(it.arrive)+"，太趕了（建議抵達後至少留 1 小時）");
+        });
+      });
+    }
+    plan.transfers=transfersOfDay(d);
+    plan.wish=wishlist.filter(function(w){return Number(w.day)===Number(d)&&!w.bought;});
+    if(plan.items.length>=8)warn("📌 今天排了 "+plan.items.length+" 個地點，行程偏滿，建議減少或移到其他天");
+    var lastIt=plan.items.length?plan.items[plan.items.length-1]:null;
+    if(lastIt&&lastIt.end!=null&&plan.anyTime&&lastIt.end>22*60)warn("🌙 預計 "+fmtHM(lastIt.end)+" 才結束，行程到很晚");
+    return plan;
+  }
+  function summaryMeta(){
+    var segs=getFlightSegments(flights);
+    var fh="";
+    if(segs.length){fh=segs.map(function(x){return '<span class="chip">'+escHtml((x.dir==="in"?"🛬 回程":"🛫 去程")+"　"+(x.flightNo||x.airline||"航班")+"　"+(x.depAirport||"?")+" "+mdLabel(x.depDate)+" "+(x.depTime||"")+" → "+(x.arrAirport||"?")+" "+mdLabel(x.arrDate)+" "+(x.arrTime||"")+(x.pnr?"　訂位 "+x.pnr:""))+'</span>';}).join("");}
+    var now=new Date();
+    return {tripName:tripName||"旅行",generated:now.getFullYear()+"/"+(now.getMonth()+1)+"/"+now.getDate()+" "+fmtHM(now.getHours()*60+now.getMinutes()),flightsHtml:fh};
+  }
+  function downloadSummary(allDays,d){
+    var days=[];
+    if(allDays){for(var i=1;i<=totalDays;i++)days.push(i);}else{days=[d];}
+    var html=buildSummaryHtml(summaryMeta(),days.map(buildDayPlan));
+    var ok=downloadTextFile((tripName||"旅行")+(allDays?"_全部行程摘要":"_第"+d+"天摘要")+".html",html,"text/html");
+    if(ok)showCopyToast("已下載「"+(allDays?"全部天數":"第 "+d+" 天")+"」摘要，可離線開啟");else showAlertMsg("這個環境不允許直接下載檔案。");
+  }
+  function copySummaryText(d){
+    var txt=buildSummaryText(summaryMeta(),buildDayPlan(d));
+    try{
+      navigator.clipboard.writeText(txt).then(function(){showCopyToast("已複製第 "+d+" 天摘要");},function(){showAlertMsg("複製失敗，請改用下載。");});
+    }catch(e){showAlertMsg("複製失敗，請改用下載。");}
+  }
   function addCity(){
     var last=cities.length?Math.max.apply(null,cities.map(function(c){return Number(c.endDay)||0;})):0;
     var s=Math.min(totalDays,last+1);
@@ -2473,6 +2720,7 @@ export default function App(){
           React.createElement("div",{style:{textAlign:"right"}},
             React.createElement("div",{style:{fontSize:15,fontWeight:700,color:C.teal}},"NT$ "+tot.toFixed(0)),
             React.createElement("div",{style:{fontSize:10,color:C.mid}},"每人約 NT$ "+cityPer.toFixed(0)))),
+        g.id!=="_none"?capBarEl("上限／人",(budgetCaps.cities||{})[g.id],cityPer,function(v){setCapCity(g.id,v);}):null,
         rowsC.length?React.createElement("div",{style:{marginTop:8,paddingTop:8,borderTop:"1px dashed "+C.border,display:"flex",flexDirection:"column",gap:4}},
           rowsC.map(function(m){return React.createElement("div",{key:m.k,style:{display:"flex",justifyContent:"space-between",fontSize:12,color:C.navy}},React.createElement("span",null,m.i+" "+m.l),React.createElement("span",{style:{fontWeight:600}},"NT$ "+bc[m.k].toFixed(0)));})):
           React.createElement("div",{style:{fontSize:11,color:C.mid,marginTop:6}},"還沒有花費")));
@@ -3129,6 +3377,7 @@ export default function App(){
         })()):null,
       isUnassignedTab&&unassignedCatFilter?React.createElement("div",{style:{flexShrink:0,fontSize:10,color:C.mid,textAlign:"center",padding:"4px 12px",background:C.white,borderBottom:"1px solid "+C.border}},"篩選中無法拖曳排序清單順序（拖到天數頁籤仍可正常指派天數），清除篩選後可恢復排序"):null,
       view==="plan"?React.createElement("div",{style:{flex:1,overflowY:"auto",padding:"10px 12px 160px"}},
+        !isUnassignedTab?React.createElement("button",{onClick:function(){setDayOverview(Number(activeDay));},style:{width:"100%",marginBottom:8,padding:"9px 12px",minHeight:40,borderRadius:12,border:"1.5px solid "+C.border,background:C.white,color:C.navy,fontSize:12,fontWeight:700,cursor:"pointer",display:"flex",justifyContent:"space-between",alignItems:"center"}},React.createElement("span",null,"📋 今日總覽與摘要"),(function(){var n=buildDayPlan(Number(activeDay)).warnings.length;return n?React.createElement("span",{style:{color:"#B26A00",background:"#FFF3E0",borderRadius:8,padding:"2px 8px",fontSize:11}},"⚠️ "+n+" 項提醒"):React.createElement("span",{style:{color:C.mid,fontSize:11}},"查看 ›");})()):null,
         !isUnassignedTab&&wishlist.filter(function(w){return Number(w.day)===Number(activeDay)&&!w.bought;}).length>0?React.createElement("div",{style:{background:"#FFF8E8",border:"1.5px solid #E8C97A",borderRadius:12,padding:"10px 12px",marginBottom:10}},
           React.createElement("div",{style:{fontSize:12,fontWeight:700,color:"#9A7A2A",marginBottom:6}},"🛍️ 今天記得買"),
           wishlist.filter(function(w){return Number(w.day)===Number(activeDay)&&!w.bought;}).map(function(w){return React.createElement("div",{key:w.id,style:{display:"flex",alignItems:"center",gap:8,marginBottom:4}},
@@ -3219,6 +3468,47 @@ export default function App(){
     flightEditDir?React.createElement(FlightEditModal,{key:String(flightEditDir),initialData:flightEditInitial(),onSave:saveFlightSeg,onDelete:deleteFlightSeg,onClose:function(){setFlightEditDir(null);flightsOpenRef.current=true;setFlightsOpen(true);},onOpenLedger:function(){setFlightEditDir(null);setExpenseTab("expenses");setShowExchange(true);}}):null,
     wishlistEdit?React.createElement(WishlistItemModal,{item:wishlistEdit,onSave:saveWishlistItem,onDelete:deleteWishlistItem,onClose:function(){setWishlistEdit(null);}}):null,
     expenseEdit?React.createElement(ExpenseModal,{onAskPersonal:function(it){setPersonalConfirm(it);},item:expenseEdit,friends:friends,locs:locs,cities:cities,onSave:saveExpense,onDelete:deleteExpense,onClose:function(){setExpenseEdit(null);}}):null,
+    dayOverview!=null?(function(){
+      var d=Math.min(Math.max(1,dayOverview),totalDays);
+      var pl=buildDayPlan(d);
+      var sec={background:C.white,borderRadius:12,padding:"10px 12px",marginBottom:8};
+      var navBtn=function(lbl,dd,dis){return React.createElement("button",{onClick:function(){if(!dis)setDayOverview(dd);},style:{background:"none",border:"none",fontSize:18,color:dis?"#CCC":C.teal,cursor:dis?"default":"pointer",minWidth:36,minHeight:36}},lbl);};
+      var kids=[];
+      if(pl.flights.length||pl.transfers.length){
+        kids.push(React.createElement("div",{key:"mv",style:sec},
+          pl.flights.map(function(x,i){return React.createElement("div",{key:"f"+i,style:{fontSize:12,color:C.navy,lineHeight:1.7}},"✈️ "+(x.flightNo||x.airline||"航班")+"　"+(x.depAirport||"?")+" "+(x.depTime||"")+" → "+(x.arrAirport||"?")+" "+(x.arrTime||""));}),
+          pl.transfers.map(function(t,i){return React.createElement("div",{key:"t"+i,style:{fontSize:12,color:C.navy,lineHeight:1.7}},transferModeIcon(t.mode)+" "+(t.trainNo?t.trainNo+"　":"")+cityNameById(t.fromCityId)+" → "+cityNameById(t.toCityId)+(transferSummary(t)?"　"+transferSummary(t):""));})));
+      }
+      kids.push(pl.warnings.length?React.createElement("div",{key:"w",style:{background:"#FFF3E0",borderRadius:12,padding:"10px 12px",marginBottom:8}},
+          React.createElement("div",{style:{fontSize:12,fontWeight:700,color:"#9A5A00",marginBottom:4}},"⚠️ 需要注意（"+pl.warnings.length+"）"),
+          pl.warnings.map(function(w,i){return React.createElement("div",{key:i,style:{fontSize:12,color:"#9A5A00",lineHeight:1.6,marginBottom:3}},w);})):
+        React.createElement("div",{key:"w",style:{background:"#EAF5EE",borderRadius:12,padding:"8px 12px",marginBottom:8,fontSize:12,color:"#3D7A58",fontWeight:600}},pl.items.length?"✅ 沒有發現時間衝突":"這天還沒有排行程"));
+      if(pl.items.length&&!pl.anyTime)kids.push(React.createElement("div",{key:"hint",style:{fontSize:11,color:C.mid,marginBottom:8,lineHeight:1.6}},"💡 在地點的編輯畫面填上「預計抵達」和「預計停留」，這裡就能幫你檢查開門時間、趕不趕得上航班。"));
+      pl.items.forEach(function(it,i){
+        if(i>0&&it.travelMin>0)kids.push(React.createElement("div",{key:"tr"+i,style:{fontSize:11,color:C.mid,padding:"2px 0 2px 14px"}},"↓ "+(it.travelModes||"移動")+" 約 "+Math.round(it.travelMin)+" 分"));
+        kids.push(React.createElement("div",{key:"i"+it.loc.id,style:Object.assign({},sec,{marginBottom:4})},
+          React.createElement("div",{style:{fontSize:12,fontWeight:700,color:C.teal}},planTimeText(it)),
+          React.createElement("div",{style:{fontSize:14,fontWeight:700,color:C.navy}},it.loc.name),
+          React.createElement("div",{style:{fontSize:11,color:C.mid}},(it.loc.mainCat||"")+(it.loc.hours?"　⏰ "+it.loc.hours:""))));
+      });
+      pl.lodging.forEach(function(l){kids.push(React.createElement("div",{key:"l"+l.id,style:Object.assign({},sec,{marginTop:6})},"🏨 "+l.name+((l.checkIn||l.checkOut)?"　入住 "+(l.checkIn||"—")+" / 退房 "+(l.checkOut||"—"):"")));});
+      if(pl.city&&pl.city.lodging)kids.push(React.createElement("div",{key:"cl",style:sec},"🏨 住宿："+pl.city.lodging));
+      pl.wish.forEach(function(w){kids.push(React.createElement("div",{key:"w"+w.id,style:sec},"🛍️ 記得買："+w.name));});
+      return React.createElement("div",{style:{position:"fixed",inset:0,background:"rgba(78,85,92,.6)",zIndex:8800,display:"flex",alignItems:"flex-end",justifyContent:"center"},onClick:function(e){if(e.target===e.currentTarget)setDayOverview(null);}},
+        React.createElement("div",{style:{background:C.light,width:"100%",maxWidth:480,borderRadius:"22px 22px 0 0",maxHeight:"88vh",display:"flex",flexDirection:"column"}},
+          React.createElement("div",{style:{background:C.white,padding:"10px 8px",borderRadius:"22px 22px 0 0",borderBottom:"1px solid "+C.border,display:"flex",alignItems:"center",justifyContent:"space-between",flexShrink:0}},
+            navBtn("◀",d-1,d<=1),
+            React.createElement("div",{style:{textAlign:"center",minWidth:0}},
+              React.createElement("div",{style:{fontSize:15,fontWeight:700,color:C.navy}},"第 "+d+" 天　"+mdLabel(pl.date)+weekdayOf(pl.date)),
+              React.createElement("div",{style:{fontSize:11,color:C.mid}},pl.city?("📍 "+(pl.city.name||"")):"")),
+            React.createElement("div",{style:{display:"flex",alignItems:"center"}},navBtn("▶",d+1,d>=totalDays),React.createElement("button",{onClick:function(){setDayOverview(null);},style:{background:"none",border:"none",fontSize:22,color:C.mid,cursor:"pointer",minWidth:36,minHeight:36}},"×"))),
+          React.createElement("div",{style:{flex:1,overflowY:"auto",padding:"12px 14px"}},kids),
+          React.createElement("div",{style:{padding:"10px 14px calc(10px + env(safe-area-inset-bottom, 0px))",borderTop:"1px solid "+C.border,background:C.white,display:"flex",flexDirection:"column",gap:6,flexShrink:0}},
+            React.createElement("button",{onClick:function(){downloadSummary(false,d);},style:{padding:"11px",minHeight:44,borderRadius:12,border:"none",background:C.teal,color:C.white,fontSize:13,fontWeight:700,cursor:"pointer"}},"⬇️ 下載這天摘要（離線可開）"),
+            React.createElement("div",{style:{display:"flex",gap:6}},
+              React.createElement("button",{onClick:function(){downloadSummary(true,d);},style:{flex:1,padding:"10px",minHeight:42,borderRadius:12,border:"1.5px solid "+C.teal,background:C.white,color:C.teal,fontSize:12,fontWeight:700,cursor:"pointer"}},"⬇️ 下載全部天數"),
+              React.createElement("button",{onClick:function(){copySummaryText(d);},style:{flex:1,padding:"10px",minHeight:42,borderRadius:12,border:"1.5px solid "+C.border,background:C.white,color:C.navy,fontSize:12,fontWeight:700,cursor:"pointer"}},"📋 複製文字")))));
+    })():null,
     personalConfirm?React.createElement(ConfirmDialog,{msg:"你沒有勾選任何分攤對象。\n這筆會記成「個人支出」：只算付款人自己的花費，不會分給其他人，也不會出現在大家的餘額裡。\n\n確定要這樣記嗎？（想要大家分攤，請按「取消」回去勾選）",okLabel:"確定記為個人",onCancel:function(){setPersonalConfirm(null);},onOk:function(){var it=personalConfirm;setPersonalConfirm(null);saveExpense(it);}}):null,
     removeDayConfirm?React.createElement(ConfirmDialog,{msg:removeDayConfirm.msg,okLabel:"確定刪除這一天",onCancel:function(){setRemoveDayConfirm(null);},onOk:function(){var nx=removeDayConfirm.next;setRemoveDayConfirm(null);applyShrink(nx);setTotalDays(nx);}}):null,
     settlementModalOpen?(function(){
@@ -3376,7 +3666,7 @@ export default function App(){
           React.createElement("button",{onClick:function(){setShowExchange(false);},style:{background:"none",border:"none",fontSize:22,cursor:"pointer",color:C.mid}},"×")),
         React.createElement("div",{style:{display:"flex",gap:6,padding:"10px 14px 0",flexShrink:0}},
           React.createElement("button",{onClick:function(){setExpenseTab("expenses");},style:{flex:1,padding:"9px",borderRadius:10,border:"none",background:expenseTab==="expenses"?C.teal:C.light,color:expenseTab==="expenses"?C.white:C.mid,fontSize:12,fontWeight:700,cursor:"pointer"}},"📒 記帳"),
-          React.createElement("button",{onClick:function(){setExpenseTab("budget");},style:{flex:1,padding:"9px",borderRadius:10,border:"none",background:expenseTab==="budget"?C.teal:C.light,color:expenseTab==="budget"?C.white:C.mid,fontSize:12,fontWeight:700,cursor:"pointer"}},"📊 預估旅費"),
+          React.createElement("button",{onClick:function(){setExpenseTab("budget");},style:{flex:1,padding:"9px",borderRadius:10,border:"none",background:expenseTab==="budget"?C.teal:C.light,color:expenseTab==="budget"?C.white:C.mid,fontSize:12,fontWeight:700,cursor:"pointer"}},"📊 預估旅費"+(overCapAny()?" 🔴":"")),
           React.createElement("button",{onClick:function(){setExpenseTab("calculator");},style:{flex:1,padding:"9px",borderRadius:10,border:"none",background:expenseTab==="calculator"?C.teal:C.light,color:expenseTab==="calculator"?C.white:C.mid,fontSize:12,fontWeight:700,cursor:"pointer"}},"🧮 換算計算機")),
 
         expenseTab==="budget"?(function(){
@@ -3419,6 +3709,7 @@ export default function App(){
               React.createElement("span",{style:{flex:1,fontSize:14,color:C.white,fontWeight:700}},"預估旅費／人"),
               React.createElement("span",{style:{fontSize:18,fontWeight:700,color:C.white}},"NT$ "+b.totalPerPerson.toFixed(0))),
             React.createElement("div",{style:{fontSize:10,color:C.mid,marginTop:4,textAlign:"right"}},b.perPersonCount+" 人共 NT$ "+b.total.toFixed(0)+"（含購物）"),
+            capBarEl("總預算上限／人（不含購物）",budgetCaps.total,b.totalPerPerson,setCapTotal),
             React.createElement("div",{style:{fontSize:10,color:C.mid,marginTop:10}},"機票/住宿/餐食/娛樂/購物/交通/其他都可以直接在「記帳分帳」新增支出時選分類；餐食/娛樂也會自動加總行程卡的預估花費；購物會自動加總願望清單裡的商品金額；交通費另外會加總每段交通卡填的通勤預估花費，細項會依那一段填的「交通方式」自動判斷是計程車/地鐵公車/包車，判斷不出來才算其他。不同幣別會依即時匯率換算成台幣。"));
         })():null,
 
@@ -3611,6 +3902,14 @@ export default function App(){
           var miss=uncoveredDays();
           return cities.length>0&&miss.length>0?React.createElement("div", {style:{fontSize:11,color:"#B26A00",background:"#FFF4E0",borderRadius:8,padding:"6px 8px",marginBottom:8}}, "尚未安排城市的天數：第 "+miss.join("、")+" 天"):null;
         })(),
+        (function(){
+          if(!cities.length)return null;
+          var hasFl=getFlightSegments(flights).length>0;
+          if(!startDate)return hasFl?React.createElement("div",{style:{fontSize:11,color:C.mid,background:C.light,borderRadius:8,padding:"6px 8px",marginBottom:8}},"設定旅行出發日期後，這裡會幫你對照城市與航班的日期"):null;
+          var is=flightCityIssues();
+          if(!is.length)return null;
+          return React.createElement("div",{style:{fontSize:11,color:"#B26A00",background:"#FFF4E0",borderRadius:8,padding:"6px 8px",marginBottom:8,lineHeight:1.6}},is.map(function(t,i){return React.createElement("div",{key:i},"⚠️ "+t);}));
+        })(),
         React.createElement("div", {style:{flex:1,overflowY:"auto",display:"flex",flexDirection:"column",gap:10,minHeight:0}},
           cities.length===0?React.createElement("div", {style:{textAlign:"center",color:C.mid,fontSize:12,padding:"18px 0"}}, "還沒有城市段。點下方「＋新增城市」開始。"):null,
           sortedCities().map(function(c,ci,sarr){
@@ -3638,7 +3937,8 @@ export default function App(){
               React.createElement("input", {value:c.lodging||"",placeholder:"住宿（選填，例：Hotel XXX）",onChange:function(e){updCity(c.id,{lodging:e.target.value});},style:inp}),
               React.createElement("div", {style:{fontSize:10,color:overlap?"#B26A00":C.mid,marginTop:5}}, overlap?"⚠️ 與其他城市重疊超過 1 天，請確認天數":("共 "+(Number(c.endDay)-Number(c.startDay)+1)+" 天 · "+Math.max(0,Number(c.endDay)-Number(c.startDay))+" 晚"+(cityHasTransitionDay(c)?" · 🔄 含轉換日（與相鄰城市共用一天）":"")),
               ci<sarr.length-1?React.createElement("button",{onClick:function(){openTransfer(c,sarr[ci+1]);},style:{width:"100%",marginTop:8,padding:"9px 10px",minHeight:40,borderRadius:10,border:"1.5px dashed "+C.teal,background:"#EEF5F4",color:C.navy,cursor:"pointer",fontSize:12,fontWeight:600,textAlign:"left"}},
-                (function(){var tt=findTransfer(c.id,sarr[ci+1].id);return tt?(transferModeIcon(tt.mode)+" "+(c.name||"?")+" → "+(sarr[ci+1].name||"?")+(transferSummary(tt)?"　"+transferSummary(tt):"")):("＋ 新增 "+(c.name||"?")+" → "+(sarr[ci+1].name||"?")+" 的交通");})()):null));
+                (function(){var tt=findTransfer(c.id,sarr[ci+1].id);return tt?(transferModeIcon(tt.mode)+" "+(c.name||"?")+" → "+(sarr[ci+1].name||"?")+(transferSummary(tt)?"　"+transferSummary(tt):"")):("＋ 新增 "+(c.name||"?")+" → "+(sarr[ci+1].name||"?")+" 的交通");})()):null,
+                ci<sarr.length-1?pairStatusEl(c,sarr[ci+1]):null));
           }),
           (function(){
             var os=orphanTransfers();

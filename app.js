@@ -2493,6 +2493,10 @@ export default function App(){
   // ── 預算總覽：依機票/住宿/餐食/交通/其他分類加總行程預估花費（全部換算成台幣）──
   function computeBudgetByCategory(){
     var cats={flight:0,stay:0,food:0,entertainment:0,shopping:0,transport:0,other:0};
+    // 「不平分（個人）」的支出：個人全額計算，不除以人數。personalAll＝所有人的個人支出、personalMine＝目前身分（我）自己付的個人支出
+    var personalAll={flight:0,stay:0,food:0,entertainment:0,shopping:0,transport:0,other:0};
+    var personalMine={flight:0,stay:0,food:0,entertainment:0,shopping:0,transport:0,other:0};
+    var haveMe=!!currentUser;
     var items={flight:[],stay:[],food:[],entertainment:[],shopping:[],transport:[],other:[]};
     var transportBreakdown={};
     TRANSPORT_SUBCATS.forEach(function(tc){transportBreakdown[tc]=0;});
@@ -2522,6 +2526,7 @@ export default function App(){
         var added=addCost(bucket,p.amount,exp.currency,"total");
         if(added!=null){
           expTotal+=added;
+          if(!exp.splitAmong||!exp.splitAmong.length){personalAll[bucket]+=added;if(!p.friendId||p.friendId===currentUID)personalMine[bucket]+=added;}
           if(bucket==="transport"){
             var tt=TRANSPORT_SUBCATS.indexOf(exp.transportType)>=0?exp.transportType:"其他";
             transportBreakdown[tt]+=added;
@@ -2610,19 +2615,21 @@ export default function App(){
     Object.keys(items).forEach(function(bucket){items[bucket].forEach(function(it){var k=it.cityId||"_none";if(!byCity[k])byCity[k]={};byCity[k][bucket]=(byCity[k][bucket]||0)+it.amount;});});
     // 每個分類底下的明細都依金額由大到小排，超出預期的那一筆自然會排在最上面
     Object.keys(items).forEach(function(bucket){items[bucket].sort(function(a,b){return b.amount-a.amount;});});
-    var flightPerPerson=cats.flight/namedCount;
-    var stayPerPerson=cats.stay/namedCount;
-    var foodPerPerson=cats.food/namedCount;
-    var entertainmentPerPerson=cats.entertainment/namedCount;
-    var transportPerPerson=cats.transport/namedCount;
-    var otherPerPerson=cats.other/namedCount;
+    // 每人金額＝（共同分攤的部分 ÷ 人數）＋（我自己的個人支出，全額）；還沒選「我是誰」時維持原本的平均算法
+    function perPersonOf(k){return haveMe?((cats[k]-personalAll[k])/namedCount+personalMine[k]):(cats[k]/namedCount);}
+    var flightPerPerson=perPersonOf("flight");
+    var stayPerPerson=perPersonOf("stay");
+    var foodPerPerson=perPersonOf("food");
+    var entertainmentPerPerson=perPersonOf("entertainment");
+    var transportPerPerson=perPersonOf("transport");
+    var otherPerPerson=perPersonOf("other");
     // 購物是個人消費，不平均分攤給大家，所以不列入「預估旅費／人」的加總，但總額還是算進團體總計裡
     var totalPerPerson=flightPerPerson+stayPerPerson+foodPerPerson+entertainmentPerPerson+transportPerPerson+otherPerPerson;
     var total=cats.flight+cats.stay+cats.food+cats.entertainment+cats.shopping+cats.transport+cats.other;
     return {flight:cats.flight,stay:cats.stay,food:cats.food,entertainment:cats.entertainment,shopping:cats.shopping,transport:cats.transport,other:cats.other,total:total,
       flightPerPerson:flightPerPerson,stayPerPerson:stayPerPerson,foodPerPerson:foodPerPerson,entertainmentPerPerson:entertainmentPerPerson,transportPerPerson:transportPerPerson,otherPerPerson:otherPerPerson,totalPerPerson:totalPerPerson,
       transportBreakdown:transportBreakdown,items:items,byCity:byCity,
-      hasUnconverted:hasUnconverted,perPersonCount:namedCount};
+      hasUnconverted:hasUnconverted,perPersonCount:namedCount,personalMeName:(haveMe&&Object.keys(personalAll).some(function(k){return personalAll[k]>0;}))?currentUser.name:null};
   }
   // ── 記帳分帳 ──
   function saveExpense(item){var isNew=!item.id||!expenses.some(function(e){return e.id===item.id;});setExpenses(function(es){var ex=es.find(function(e){return e.id===item.id;});return ex?es.map(function(e){return e.id===item.id?item:e;}):es.concat([item]);});setExpenseEdit(null);if(isNew)showCopyToast("已記一筆「"+item.name+"」✓");}
@@ -3300,7 +3307,7 @@ export default function App(){
           var rowsShown=(budgetView==="city"&&cities.length>0)?[]:rows;
           return React.createElement("div",{style:{flex:1,overflowY:"auto",padding:"14px"}},
             b.hasUnconverted?React.createElement("div",{style:{fontSize:11,color:"#C07A3A",background:"#FFF3E0",borderRadius:8,padding:"8px 10px",marginBottom:10}},"⚠️ 有些花費的幣別還沒有即時匯率資料，總計可能不完整，請到「換算計算機」分頁先查詢一次匯率"):null,
-            React.createElement("div",{style:{fontSize:11,color:C.mid,marginBottom:10}},"以下金額都已經換算成台幣，並依目前 "+b.perPersonCount+" 位旅伴平均分攤"),
+            React.createElement("div",{style:{fontSize:11,color:C.mid,marginBottom:10}},"以下金額都已經換算成台幣，並依目前 "+b.perPersonCount+" 位旅伴平均分攤"+(b.personalMeName?"；記帳中「不平分（個人）」的項目不平均，由付款人個人全額計算（目前身分：「"+b.personalMeName+"」，只算你自己付的）":"")),
             cities.length>0?React.createElement("div",{style:{display:"flex",gap:6,marginBottom:10}},
               [["all","全部"],["city","按城市"]].map(function(o){var on=budgetView===o[0];return React.createElement("button",{key:o[0],onClick:function(){setBudgetView(o[0]);},style:{flex:1,padding:"9px",minHeight:38,borderRadius:10,border:"1.5px solid "+(on?C.teal:C.border),background:on?C.teal:C.white,color:on?C.white:C.mid,fontSize:13,fontWeight:on?700:500,cursor:"pointer"}},o[1]);})):null,
             budgetView==="city"&&cities.length>0?renderCityBudget(b):null,

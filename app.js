@@ -2274,6 +2274,72 @@ export default function App(){
   function dayOptLabel(d){var ds=getDayDateStr(d);return "第"+d+"天"+(ds?"（"+Number(ds.slice(5,7))+"/"+Number(ds.slice(8,10))+"）":"");}
   function uncoveredDays(){var out=[];for(var d=1;d<=totalDays;d++){if(!cityOfDay(d))out.push(d);}return out;}
   function cityOverlaps(c){return cities.some(function(o){return o.id!==c.id&&Number(o.startDay)<=Number(c.endDay)&&Number(o.endDay)>=Number(c.startDay);});}
+  var cityDragS=useState(null);var cityDragId=cityDragS[0];var setCityDragId=cityDragS[1];
+  var cityDropS=useState(null);var cityDropIdx=cityDropS[0];var setCityDropIdx=cityDropS[1];
+  var cityDragRef=useRef(null);
+  // 城市段排序：預設依開始日期；拖曳或按 ▲▼ 後，會把各城市的天數重新接續排列，景點／願望清單／城市間交通的天數也跟著城市一起搬
+  function reorderCities(srcId,targetIdx){
+    var sorted=sortedCities();
+    var from=-1;
+    sorted.forEach(function(c,i){if(c.id===srcId)from=i;});
+    if(from<0||targetIdx==null||targetIdx<0||targetIdx>=sorted.length||from===targetIdx)return;
+    for(var i=1;i<sorted.length;i++){
+      if(Number(sorted[i].startDay)<=Number(sorted[i-1].endDay)){showAlertMsg("有城市的天數重疊，請先調整天數再排序。");return;}
+    }
+    function range(a,b){var r=[];for(var d=a;d<=b;d++){if(d>=1&&d<=totalDays)r.push(d);}return r;}
+    var n=sorted.length;
+    var pre=range(1,Number(sorted[0].startDay)-1);
+    var blocks=[],gaps=[];
+    sorted.forEach(function(c,k){
+      blocks.push(range(Number(c.startDay),Number(c.endDay)));
+      var nextStart=k<n-1?Number(sorted[k+1].startDay):totalDays+1;
+      gaps.push(range(Number(c.endDay)+1,nextStart-1));
+    });
+    var order=sorted.map(function(c,k){return {c:c,k:k};});
+    var mv=order.splice(from,1)[0];order.splice(targetIdx,0,mv);
+    var map={},cursor=1,newPos={};
+    function place(days){days.forEach(function(d){map[d]=cursor;cursor++;});}
+    place(pre);
+    order.forEach(function(o,slot){
+      var st=cursor;
+      place(blocks[o.k]);
+      newPos[o.c.id]={s:st,e:cursor-1};
+      place(gaps[slot]);
+    });
+    setCities(function(arr){return arr.map(function(c){var p=newPos[c.id];return (p&&p.e>=p.s)?Object.assign({},c,{startDay:p.s,endDay:p.e}):c;});});
+    setLocs(function(ls){return ls.map(function(l){if(!l.day||l.day===UNASSIGNED_TAB)return l;var nd=map[Number(l.day)];return nd?Object.assign({},l,{day:nd}):l;});});
+    setWishlist(function(ws){return ws.map(function(w){if(!w.day||w.day===UNASSIGNED_TAB)return w;var nd=map[Number(w.day)];return nd?Object.assign({},w,{day:nd}):w;});});
+    setTransfers(function(ts){return ts.map(function(t){var nd=map[Number(t.day)];return nd?Object.assign({},t,{day:nd}):t;});});
+    setActiveDay(function(prev){return prev===UNASSIGNED_TAB?UNASSIGNED_TAB:(map[prev]||prev);});
+    showCopyToast("已重新排列城市順序，景點跟著城市換天數 ✓");
+  }
+  function cityHandleDown(e,id){
+    cityDragRef.current={id:id,x:e.clientX,y:e.clientY,active:false,drop:null};
+    try{e.currentTarget.setPointerCapture(e.pointerId);}catch(err){}
+  }
+  function cityHandleMove(e){
+    var st=cityDragRef.current;
+    if(!st)return;
+    if(!st.active){
+      if(Math.abs(e.clientX-st.x)<4&&Math.abs(e.clientY-st.y)<4)return;
+      st.active=true;setCityDragId(st.id);
+    }
+    var el=document.elementFromPoint(e.clientX,e.clientY);
+    var card=el&&el.closest?el.closest("[data-city-idx]"):null;
+    var idx=card?Number(card.getAttribute("data-city-idx")):null;
+    st.drop=idx;setCityDropIdx(idx);
+  }
+  function cityHandleUp(){
+    var st=cityDragRef.current;
+    cityDragRef.current=null;setCityDragId(null);setCityDropIdx(null);
+    if(st&&st.active&&st.drop!=null)reorderCities(st.id,st.drop);
+  }
+  function moveCityStep(id,delta){
+    var sorted=sortedCities();var at=-1;
+    sorted.forEach(function(c,i){if(c.id===id)at=i;});
+    if(at<0)return;
+    reorderCities(id,at+delta);
+  }
   function updCity(id,patch){setCities(function(arr){return arr.map(function(c){return c.id===id?Object.assign({},c,patch):c;});});}
   function delCity(id){setCities(function(arr){return arr.filter(function(c){return c.id!==id;});});setTransfers(function(arr){return arr.filter(function(t){return t.fromCityId!==id&&t.toCityId!==id;});});}
   function addCity(){
@@ -3446,20 +3512,24 @@ export default function App(){
         React.createElement("div", {style:{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:6}},
           React.createElement("span", {style:{fontSize:15,fontWeight:700,color:C.navy}}, "📍 城市段"),
           React.createElement("button", {onClick:function(){setShowCities(false);}, style:{background:"none",border:"none",fontSize:24,cursor:"pointer",color:C.mid,minWidth:36,minHeight:36}}, "×")),
-        React.createElement("div", {style:{fontSize:11,color:C.mid,lineHeight:1.6,marginBottom:8}}, "多城市旅行時，設定每個城市從第幾天到第幾天。天氣查詢會跟著當天所在城市，天數頁籤也會顯示城市名。"),
+        React.createElement("div", {style:{fontSize:11,color:C.mid,lineHeight:1.6,marginBottom:8}}, "多城市旅行時，設定每個城市從第幾天到第幾天。天氣查詢會跟著當天所在城市，天數頁籤也會顯示城市名。城市預設依日期排序；按住 ⠿ 拖曳（或按 ▲▼）可調整順序，各城市的天數會重新接續排列，景點也會跟著城市一起換天數。"),
         (function(){
           var miss=uncoveredDays();
           return cities.length>0&&miss.length>0?React.createElement("div", {style:{fontSize:11,color:"#B26A00",background:"#FFF4E0",borderRadius:8,padding:"6px 8px",marginBottom:8}}, "尚未安排城市的天數：第 "+miss.join("、")+" 天"):null;
         })(),
         React.createElement("div", {style:{flex:1,overflowY:"auto",display:"flex",flexDirection:"column",gap:10,minHeight:0}},
           cities.length===0?React.createElement("div", {style:{textAlign:"center",color:C.mid,fontSize:12,padding:"18px 0"}}, "還沒有城市段。點下方「＋新增城市」開始。"):null,
-          cities.map(function(c,ci){
+          sortedCities().map(function(c,ci,sarr){
             var overlap=cityOverlaps(c);
             var inp={width:"100%",padding:"9px 10px",border:"1.5px solid "+C.border,borderRadius:10,fontSize:13,boxSizing:"border-box",background:C.light,color:C.navy,outline:"none",minHeight:38};
-            return React.createElement("div", {key:c.id,style:{border:"1.5px solid "+(overlap?"#E0A04A":C.border),borderRadius:14,padding:10,background:C.white}},
+            var isDragging=cityDragId===c.id,isDrop=cityDragId!=null&&cityDropIdx===ci&&cityDragId!==c.id;
+            return React.createElement("div", {key:c.id,"data-city-idx":ci,style:{border:"1.5px "+(isDrop?"dashed":"solid")+" "+(isDrop?C.teal:(overlap?"#E0A04A":C.border)),borderRadius:14,padding:10,background:isDrop?"#EEF5F4":C.white,opacity:isDragging?0.45:1}},
               React.createElement("div", {style:{display:"flex",gap:6,alignItems:"center",marginBottom:6}},
+                React.createElement("span", {onPointerDown:function(e){cityHandleDown(e,c.id);},onPointerMove:cityHandleMove,onPointerUp:cityHandleUp,onPointerCancel:cityHandleUp,title:"按住拖曳調整順序",style:{fontSize:18,color:C.mid,flexShrink:0,cursor:"grab",touchAction:"none",userSelect:"none",minWidth:26,minHeight:36,display:"flex",alignItems:"center",justifyContent:"center"}}, "⠿"),
                 React.createElement("span", {style:{fontSize:12,fontWeight:700,color:C.teal,flexShrink:0}}, "城市 "+(ci+1)),
                 React.createElement("input", {value:c.name||"",placeholder:"城市名（例：巴黎）",onChange:function(e){updCity(c.id,{name:e.target.value});},style:Object.assign({},inp,{flex:1})}),
+                React.createElement("button", {onClick:function(){moveCityStep(c.id,-1);},disabled:ci===0,style:{background:"none",border:"none",cursor:ci===0?"default":"pointer",color:ci===0?"#CCC":C.mid,fontSize:13,minWidth:28,minHeight:36,padding:0}}, "▲"),
+                React.createElement("button", {onClick:function(){moveCityStep(c.id,1);},disabled:ci===sarr.length-1,style:{background:"none",border:"none",cursor:ci===sarr.length-1?"default":"pointer",color:ci===sarr.length-1?"#CCC":C.mid,fontSize:13,minWidth:28,minHeight:36,padding:0}}, "▼"),
                 React.createElement("button", {onClick:function(){delCity(c.id);},style:{background:"none",border:"none",cursor:"pointer",minWidth:36,minHeight:36,display:"flex",alignItems:"center",justifyContent:"center"}},React.createElement("span",{dangerouslySetInnerHTML:{__html:navIcon("trash",C.mid,16)}}))),
               React.createElement("div", {style:{display:"flex",gap:6,marginBottom:6}},
                 React.createElement("input", {value:c.country||"",placeholder:"國家（例：法國）",onChange:function(e){updCity(c.id,{country:e.target.value});},style:Object.assign({},inp,{flex:1})}),
@@ -3473,8 +3543,8 @@ export default function App(){
                   days.map(function(d){return React.createElement("option",{key:d,value:String(d)},dayOptLabel(d));}))),
               React.createElement("input", {value:c.lodging||"",placeholder:"住宿（選填，例：Hotel XXX）",onChange:function(e){updCity(c.id,{lodging:e.target.value});},style:inp}),
               React.createElement("div", {style:{fontSize:10,color:overlap?"#B26A00":C.mid,marginTop:5}}, overlap?"⚠️ 與其他城市的天數重疊，同一天只會顯示第一個城市":("共 "+(Number(c.endDay)-Number(c.startDay)+1)+" 天 · "+Math.max(0,Number(c.endDay)-Number(c.startDay))+" 晚"),
-              ci<cities.length-1?React.createElement("button",{onClick:function(){openTransfer(c,cities[ci+1]);},style:{width:"100%",marginTop:8,padding:"9px 10px",minHeight:40,borderRadius:10,border:"1.5px dashed "+C.teal,background:"#EEF5F4",color:C.navy,cursor:"pointer",fontSize:12,fontWeight:600,textAlign:"left"}},
-                (function(){var tt=findTransfer(c.id,cities[ci+1].id);return tt?(transferModeIcon(tt.mode)+" "+(c.name||"?")+" → "+(cities[ci+1].name||"?")+(transferSummary(tt)?"　"+transferSummary(tt):"")):("＋ 新增 "+(c.name||"?")+" → "+(cities[ci+1].name||"?")+" 的交通");})()):null));
+              ci<sarr.length-1?React.createElement("button",{onClick:function(){openTransfer(c,sarr[ci+1]);},style:{width:"100%",marginTop:8,padding:"9px 10px",minHeight:40,borderRadius:10,border:"1.5px dashed "+C.teal,background:"#EEF5F4",color:C.navy,cursor:"pointer",fontSize:12,fontWeight:600,textAlign:"left"}},
+                (function(){var tt=findTransfer(c.id,sarr[ci+1].id);return tt?(transferModeIcon(tt.mode)+" "+(c.name||"?")+" → "+(sarr[ci+1].name||"?")+(transferSummary(tt)?"　"+transferSummary(tt):"")):("＋ 新增 "+(c.name||"?")+" → "+(sarr[ci+1].name||"?")+" 的交通");})()):null));
           })),
         React.createElement("button", {onClick:addCity,style:{marginTop:10,padding:"11px",borderRadius:12,border:"none",background:C.teal,color:C.white,cursor:"pointer",fontSize:14,fontWeight:700,minHeight:44}}, "＋ 新增城市"))) : null,
     showImportGmap ? React.createElement("div", {style:{position:"fixed",inset:0,background:"rgba(78,85,92,.6)",zIndex:9000,display:"flex",alignItems:"center",justifyContent:"center",padding:20}, onClick:function(e){if(e.target===e.currentTarget){setShowImportGmap(false);setGmapImportText("");setGmapImportResult(null);}}},

@@ -248,6 +248,14 @@ function downloadTextFile(filename,text){
     return true;
   }catch(e){return false;}
 }
+// ── 唯讀分享連結：分享內容存在 shared_trips/view_<碼>，任何人拿到連結都能讀、只有分享者能改 ──
+function genViewCode(){
+  var out="";var arr=null;
+  try{if(window.crypto&&window.crypto.getRandomValues){arr=new Uint8Array(12);window.crypto.getRandomValues(arr);}}catch(e){arr=null;}
+  for(var i=0;i<12;i++){var r=arr?arr[i]:Math.floor(Math.random()*256);out+=SHARE_ALPHABET.charAt(r%SHARE_ALPHABET.length);}
+  return out;
+}
+var VIEWMAP_KEY="viewmap_v1";
 // ── 自動歷史備份：每天第一次儲存前，先把「舊版本」留成當日快照（每個計畫最多留 7 份、最久 30 天）；
 //    覆蓋還原／刪除計畫前也會自動留底。索引存在 bk_index_v1，列表頁「🕘 歷史備份」從這裡讀取 ──
 var BK_INDEX_KEY="bk_index_v1";var BK_KEEP_PER_TRIP=7;var BK_MAX_AGE_DAYS=30;
@@ -1293,7 +1301,9 @@ export default function App(){
   var alertMsgS=useState(null);var alertMsg=alertMsgS[0];var setAlertMsg=alertMsgS[1];
   function showAlertMsg(msg){setAlertMsg(msg);}
   var iconPickerTargetS=useState(null);var iconPickerTarget=iconPickerTargetS[0];var setIconPickerTarget=iconPickerTargetS[1];
-  var appViewS=useState("tripList");var appView=appViewS[0];var setAppView=appViewS[1];
+  var viewerMode=!!window.__viewerCode;
+  var viewMapRef=useRef({});var viewTimersRef=useRef({});
+  var appViewS=useState(window.__viewerCode?"tripDetail":"tripList");var appView=appViewS[0];var setAppView=appViewS[1];
   var wishlistS=useState([]);var wishlist=wishlistS[0];var setWishlist=wishlistS[1];
   var documentsS=useState({});var documents=documentsS[0];var setDocuments=documentsS[1];
   var docFoldersS=useState(DOC_FOLDERS.slice());var docFolders=docFoldersS[0];var setDocFolders=docFoldersS[1];
@@ -1309,6 +1319,7 @@ export default function App(){
   var showHistoryS=useState(false);var showHistory=showHistoryS[0];var setShowHistory=showHistoryS[1];var historyListS=useState(null);var historyList=historyListS[0];var setHistoryList=historyListS[1];
   var showShareCodeS=useState(false);var showShareCode=showShareCodeS[0];var setShowShareCode=showShareCodeS[1];var shareCodeInputS=useState("");var shareCodeInput=shareCodeInputS[0];var setShareCodeInput=shareCodeInputS[1];var shareFetchingS=useState(false);var shareFetching=shareFetchingS[0];var setShareFetching=shareFetchingS[1];
   var shareInfoS=useState(null);var shareInfo=shareInfoS[0];var setShareInfo=shareInfoS[1];var shareExcludeDocsS=useState(true);var shareExcludeDocs=shareExcludeDocsS[0];var setShareExcludeDocs=shareExcludeDocsS[1];
+  var showAccountS=useState(false);var showAccount=showAccountS[0];var setShowAccount=showAccountS[1];var migrateMsgS=useState("");var migrateMsg=migrateMsgS[0];var setMigrateMsg=migrateMsgS[1];var migratingS=useState(false);var migrating=migratingS[0];var setMigrating=migratingS[1];
   var importFileRef=useRef(null);var bkDoneRef=useRef({});var bkChainRef=useRef(Promise.resolve());
 
   var expensesS=useState([]);var expenses=expensesS[0];var setExpenses=expensesS[1];
@@ -1443,7 +1454,13 @@ export default function App(){
 
   // ── 儲存當前計畫 ──
   function saveCurrentTrip(data,tripId){
-    if(!tripId)return;
+    if(!tripId||viewerMode)return;
+    // 這個旅行有開啟唯讀分享的話，儲存後約 5 秒把最新內容同步到分享連結
+    var vcode=viewMapRef.current[tripId];
+    if(vcode){
+      if(viewTimersRef.current[tripId])clearTimeout(viewTimersRef.current[tripId]);
+      viewTimersRef.current[tripId]=setTimeout(function(){publishView(vcode,data);},5000);
+    }
     var today=bkDateStr();
     var needBk=bkDoneRef.current[tripId]!==today;
     if(needBk)bkDoneRef.current[tripId]=today;
@@ -1494,6 +1511,7 @@ export default function App(){
 
   // ── 自動儲存 ──
   useEffect(function(){
+    if(viewerMode)return;
     if(!isLoadedRef.current)return;
     if(switchingRef.current)return;
     var snap=JSON.stringify({tripName:tripName,startDate:startDate,endDate:endDate,totalDays:totalDays,locs:locs,connectors:connectors,friends:friends,flights:flights,wishlist:wishlist,documents:documents,docFolders:docFolders,packing:packing,destinationCity:destinationCity,cities:cities,transfers:transfers,expenses:expenses});
@@ -1594,6 +1612,100 @@ export default function App(){
     return {expired:false,daysUntil:0,ongoing:true};
   }
 
+  // ── 帳號：登出、搬移舊資料（登入功能出現之前，存在公用空間的旅行）──
+  function doSignOut(){
+    try{if(window.__auth)window.__auth.signOut();}catch(e5){showAlertMsg("登出失敗："+e5.message);}
+  }
+  function migrateLegacy(){
+    var L=window.legacyStorage;
+    if(!L){showAlertMsg("這個環境沒有舊資料可以搬移。");return;}
+    setMigrating(true);setMigrateMsg("讀取舊資料清單中…");
+    var moved=[];
+    L.get(TRIPS_INDEX_KEY).then(function(idxStr){
+      var legacyIdx=[];
+      try{legacyIdx=idxStr?JSON.parse(idxStr):[];}catch(e6){legacyIdx=[];}
+      if(!Array.isArray(legacyIdx))legacyIdx=[];
+      return storageGet(TRIPS_INDEX_KEY).then(function(curIdx){
+        curIdx=Array.isArray(curIdx)?curIdx:[];
+        var have={};curIdx.forEach(function(t){have[t.id]=true;});
+        var toMove=legacyIdx.filter(function(t){return !have[t.id];});
+        if(!toMove.length){setMigrating(false);setMigrateMsg("");showAlertMsg(legacyIdx.length?"舊資料裡的旅行都已經在你的帳號裡了，不需要再搬。":"舊資料裡沒有找到旅行。");return null;}
+        function next(i){
+          if(i>=toMove.length)return Promise.resolve();
+          var t=toMove[i];
+          setMigrateMsg("搬移「"+t.name+"」（"+(i+1)+"／"+toMove.length+"）…");
+          return L.get(TRIP_PREFIX+t.id).then(function(v){
+            if(!v)return null;
+            return window.storage.set(TRIP_PREFIX+t.id,v,true).then(function(){moved.push(t);});
+          }).then(function(){return next(i+1);});
+        }
+        return next(0).then(function(){
+          if(!moved.length){setMigrating(false);setMigrateMsg("");showAlertMsg("沒有成功搬移任何旅行，請重試一次。");return null;}
+          // 搬進來之後，把帳號裡「空白的預設計畫」拿掉，避免多出一個沒用的空計畫
+          var keepCur=curIdx.filter(function(t){return !((t.locCount||0)===0&&(t.name==="我的旅行計畫"||t.name==="新旅行計畫"));});
+          var dropCur=curIdx.filter(function(t){return keepCur.indexOf(t)<0;});
+          var newIdx=moved.concat(keepCur);
+          return storageSetWithRetry(TRIPS_INDEX_KEY,newIdx).then(function(r){
+            if(!r.ok)throw new Error(r.error||"索引寫入失敗");
+            dropCur.forEach(function(t){storageDel(TRIP_PREFIX+t.id);});
+            setMigrateMsg("完成！已搬移 "+moved.length+" 個旅行，即將重新載入…");
+            setTimeout(function(){window.location.reload();},1500);
+          });
+        });
+      });
+    }).catch(function(err){
+      setMigrating(false);setMigrateMsg("");
+      var m=(err&&err.message)?err.message:String(err);
+      if(/permission|insufficient/i.test(m)){
+        showAlertMsg("舊資料還沒有開放給這個帳號讀取。\n\n請到 Firebase 後台的規則（Rules），在 travel_app_storage 那一段，把允許讀取的對象設成你的 UID（在這個視窗裡可以複製），發布後再按一次「搬移舊資料」。");
+      }else{showAlertMsg("搬移失敗："+m);}
+    });
+  }
+  // ── 唯讀分享連結（分享者端）──
+  function viewBase(){var b="";try{if(/^https?:/.test(window.location.protocol))b=window.location.origin+window.location.pathname;}catch(e7){}return b;}
+  function viewLinkFor(code){var b=viewBase();return b?(b+"?v="+code):"";}
+  function buildViewPayload(data){
+    var d=Object.assign({},data);
+    delete d._bk;
+    d.documents={};d.expenses=[];   // 護照／證件圖片與記帳簿不分享
+    d._viewAt=Date.now();
+    return d;
+  }
+  function publishView(code,data){return storageSetWithRetry("view_"+code,buildViewPayload(data));}
+  function startViewShare(t){
+    setShareInfo({loading:true});
+    var getData=(t.id===currentTripId)?Promise.resolve(packCurrentTrip()):storageGet(TRIP_PREFIX+t.id);
+    getData.then(function(data){
+      if(!data)throw new Error("讀不到這個計畫的資料");
+      var map=Object.assign({},viewMapRef.current);
+      var code=map[t.id]||genViewCode();
+      return publishView(code,data).then(function(r){
+        if(!r.ok)throw new Error(r.error||"寫入失敗");
+        map[t.id]=code;viewMapRef.current=map;
+        return storageSetWithRetry(VIEWMAP_KEY,map).then(function(){setShareInfo({code:code,link:viewLinkFor(code)});});
+      });
+    }).catch(function(err){setShareInfo({error:(err&&err.message)?err.message:String(err)});});
+  }
+  function refreshViewShare(t){
+    var code=viewMapRef.current[t.id];if(!code)return;
+    var getData=(t.id===currentTripId)?Promise.resolve(packCurrentTrip()):storageGet(TRIP_PREFIX+t.id);
+    getData.then(function(data){if(!data)throw new Error("讀不到資料");return publishView(code,data);}).then(function(r){
+      if(r&&!r.ok)throw new Error(r.error||"更新失敗");showCopyToast("已更新分享內容 ✓");
+    }).catch(function(err){showAlertMsg("更新失敗："+((err&&err.message)?err.message:err));});
+  }
+  function stopViewShare(t){
+    var code=viewMapRef.current[t.id];if(!code){setShareInfo(null);return;}
+    storageDel("view_"+code).then(function(ok){
+      if(!ok){showAlertMsg("停止分享失敗，請確認網路後再試一次。");return;}
+      var map=Object.assign({},viewMapRef.current);delete map[t.id];viewMapRef.current=map;
+      storageSetWithRetry(VIEWMAP_KEY,map);
+      setShareInfo(null);showCopyToast("已停止分享，連結已失效 ✓");
+    });
+  }
+  useEffect(function(){
+    if(viewerMode)return;
+    storageGet(VIEWMAP_KEY).then(function(m){viewMapRef.current=(m&&typeof m==="object"&&!Array.isArray(m))?m:{};});
+  },[]);
   // ── 歷史備份：列出、還原 ──
   function openHistory(){
     setShowHistory(true);setHistoryList(null);
@@ -1781,6 +1893,7 @@ export default function App(){
   }
   function openExportSingle(t){
     setShareInfo(null);
+    storageGet(VIEWMAP_KEY).then(function(m){m=(m&&typeof m==="object"&&!Array.isArray(m))?m:{};viewMapRef.current=m;if(m[t.id])setShareInfo({code:m[t.id],link:viewLinkFor(m[t.id])});});
     setShowExportSingle(true);
     buildSingleTripExport(t);
   }
@@ -2561,10 +2674,10 @@ export default function App(){
     return React.createElement("div",{style:{display:"flex",flexDirection:"column",height:"100%",overflow:"hidden"}},
       React.createElement("div",{style:{background:C.header,padding:"16px 16px 14px",flexShrink:0}},
         React.createElement("div",{style:{display:"flex",alignItems:"center",justifyContent:"space-between"}},
-          React.createElement("span",{style:{fontSize:18,fontWeight:700,color:C.white}},"✈️ 所有旅行計畫"),
-          React.createElement("div",{style:{display:"flex",gap:6}},
+          React.createElement("span",{style:{fontSize:17,fontWeight:700,color:C.white,whiteSpace:"nowrap"}},"✈️ 旅行計畫"),
+          React.createElement("div",{style:{display:"flex",gap:5}},
+            window.__auth?React.createElement("button",{onClick:function(){setShowAccount(true);setMigrateMsg("");},style:{background:"rgba(255,255,255,.18)",border:"none",borderRadius:9,padding:"6px 10px",color:C.white,fontSize:13,cursor:"pointer",minHeight:34}},"👤"):null,
             React.createElement("button",{onClick:openHistory,style:{background:"rgba(255,255,255,.18)",border:"none",borderRadius:9,padding:"6px 10px",color:C.white,fontSize:13,cursor:"pointer",minHeight:34}},"🕘"),
-            React.createElement("button",{onClick:function(){setShowShareCode(true);setShareCodeInput("");},style:{background:"rgba(255,255,255,.18)",border:"none",borderRadius:9,padding:"6px 10px",color:C.white,fontSize:13,cursor:"pointer",minHeight:34}},"🔗"),
             React.createElement("button",{onClick:openExportAll,style:{background:"rgba(255,255,255,.18)",border:"none",borderRadius:9,padding:"6px 10px",color:C.white,fontSize:13,cursor:"pointer"}},"💾"),
             React.createElement("button",{onClick:function(){setShowImport(true);setImportText("");},style:{background:"rgba(255,255,255,.18)",border:"none",borderRadius:9,padding:"6px 10px",color:C.white,fontSize:13,cursor:"pointer"}},"📂")))),
       React.createElement("div",{style:{flex:1,overflowY:"auto",padding:"14px 14px 100px"}},
@@ -2628,13 +2741,16 @@ export default function App(){
     copyMenuLoc?React.createElement(CopyToTripMenu,{loc:copyMenuLoc,trips:tripsIndex,currentTripId:currentTripId,onCopyLocal:function(){var copy=Object.assign({},copyMenuLoc,{id:uid(),day:UNASSIGNED_TAB,order:Date.now(),mustBy:[],status:"active"});setLocs(function(ls){return ls.concat([copy]);});showCopyToast("已複製到未分配");setCopyMenuLoc(null);},onCopyToTrip:function(tid){copyLocToTrip(copyMenuLoc,tid);},onClose:function(){setCopyMenuLoc(null);}}):null,
 
     appView==="tripDetail" ? React.createElement(React.Fragment,null,
+    viewerMode?React.createElement("div",{style:{flexShrink:0,background:"#FFF4E0",color:"#8A5A00",fontSize:12,padding:"8px 12px",display:"flex",justifyContent:"space-between",alignItems:"center",gap:8}},
+      React.createElement("span",null,"👀 唯讀分享　你的修改不會被儲存"),
+      React.createElement("button",{onClick:function(){window.location.reload();},style:{background:"#fff",border:"1px solid #E8C97A",borderRadius:8,padding:"6px 10px",minHeight:32,color:"#8A5A00",fontSize:12,fontWeight:700,cursor:"pointer",flexShrink:0}},"↻ 重新整理")):null,
     // Header
     React.createElement("div",{style:{background:C.header,padding:"10px 14px",flexShrink:0}},
       React.createElement("div",{style:{display:"flex",alignItems:"center",justifyContent:"space-between"}},
         React.createElement("div",{style:{flex:1,minWidth:0}},
           // 返回所有計畫 + 計畫名稱
           React.createElement("div",{style:{display:"flex",alignItems:"center",gap:6}},
-            React.createElement("button",{onClick:function(){setAppView("tripList");},style:{background:"none",border:"none",color:C.white,cursor:"pointer",fontSize:16,padding:"0 4px 0 0",flexShrink:0,lineHeight:1}},"←"),
+            viewerMode?null:React.createElement("button",{onClick:function(){setAppView("tripList");},style:{background:"none",border:"none",color:C.white,cursor:"pointer",fontSize:16,padding:"0 4px 0 0",flexShrink:0,lineHeight:1}},"←"),
             React.createElement("div",{
               style:{fontSize:15,fontWeight:700,color:C.white,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap",cursor:"pointer",userSelect:"none"},
               onClick:function(){setRenameTarget({id:currentTripId,name:tripName});}
@@ -3273,6 +3389,24 @@ export default function App(){
         (!exportAllLoading)?React.createElement("button",{onClick:function(){var ok=downloadTextFile("旅行備份_"+bkDateStr()+".json",exportAllJson);if(ok)showCopyToast("已下載備份檔（若沒看到，請到「檔案」App 的下載項目找）");else showAlertMsg("這個環境不允許直接下載檔案，請改用「複製備份內容」。");},style:{width:"100%",padding:"11px",minHeight:44,borderRadius:10,border:"1.5px solid "+C.teal,background:C.white,color:C.teal,cursor:"pointer",fontSize:13,fontWeight:700,marginTop:8}},"⬇️ 下載成備份檔（大檔案建議用這個）"):null,
         React.createElement("div",{style:{fontSize:11,color:C.mid,marginTop:6}},"若自動複製沒反應，也可以點文字框手動全選後長按複製。"))) : null,
 
+    showAccount ? React.createElement("div",{style:{position:"fixed",inset:0,background:"rgba(78,85,92,.6)",zIndex:9000,display:"flex",alignItems:"center",justifyContent:"center",padding:16},onClick:function(e){if(e.target===e.currentTarget&&!migrating)setShowAccount(false);}},
+      React.createElement("div",{style:{background:C.white,borderRadius:18,padding:16,width:"100%",maxWidth:440,maxHeight:"88vh",overflowY:"auto"}},
+        React.createElement("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:10}},
+          React.createElement("span",{style:{fontSize:15,fontWeight:700,color:C.navy}},"👤 我的帳號"),
+          React.createElement("button",{onClick:function(){if(!migrating)setShowAccount(false);},style:{background:"none",border:"none",fontSize:24,cursor:"pointer",color:C.mid,minWidth:36,minHeight:36}},"×")),
+        React.createElement("div",{style:{fontSize:11,color:C.mid}},"登入帳號"),
+        React.createElement("div",{style:{fontSize:14,fontWeight:700,color:C.navy,marginBottom:10,wordBreak:"break-all"}},window.__userEmail||"（未登入）"),
+        React.createElement("div",{style:{fontSize:11,color:C.mid}},"使用者 ID（UID）"),
+        React.createElement("div",{style:{display:"flex",gap:6,alignItems:"center",marginBottom:12}},
+          React.createElement("div",{style:{flex:1,fontSize:11,fontFamily:"monospace",background:C.light,borderRadius:8,padding:"8px",wordBreak:"break-all",color:C.navy}},window.__uid||""),
+          React.createElement("button",{onClick:function(){var u=window.__uid||"";if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(u).then(function(){showCopyToast("已複製 UID");}).catch(function(){showAlertMsg("自動複製失敗，請手動選取上方的 UID。");});}else{showAlertMsg("請手動選取上方的 UID 複製。");}},style:{padding:"8px 12px",minHeight:40,borderRadius:10,border:"1.5px solid "+C.teal,background:C.white,color:C.teal,fontSize:12,fontWeight:700,cursor:"pointer",flexShrink:0}},"複製")),
+        React.createElement("div",{style:{borderTop:"1px dashed "+C.border,paddingTop:12,marginBottom:12}},
+          React.createElement("div",{style:{fontSize:13,fontWeight:700,color:C.navy,marginBottom:4}},"📦 搬移舊資料"),
+          React.createElement("div",{style:{fontSize:11,color:C.mid,lineHeight:1.6,marginBottom:8}},"把還沒有登入功能之前、存在公用空間的旅行搬到這個帳號。需要先在 Firebase 規則裡把舊資料開放給上面的 UID。搬完後會自動重新載入。"),
+          migrateMsg?React.createElement("div",{style:{fontSize:12,color:C.teal,marginBottom:8,fontWeight:600}},migrateMsg):null,
+          React.createElement("button",{onClick:migrateLegacy,disabled:migrating,style:{width:"100%",padding:"11px",minHeight:44,borderRadius:10,border:"none",background:migrating?"#ccc":C.teal,color:C.white,fontSize:13,fontWeight:700,cursor:"pointer"}},migrating?"搬移中，請不要關閉…":"搬移舊資料到我的帳號")),
+        React.createElement("button",{onClick:function(){setShowAccount(false);doSignOut();},disabled:migrating,style:{width:"100%",padding:"11px",minHeight:44,borderRadius:10,border:"1.5px solid "+C.border,background:C.white,color:"#B05050",fontSize:13,fontWeight:700,cursor:"pointer"}},"登出"))) : null,
+
     showHistory ? React.createElement("div",{style:{position:"fixed",inset:0,background:"rgba(78,85,92,.6)",zIndex:9000,display:"flex",alignItems:"center",justifyContent:"center",padding:16},onClick:function(e){if(e.target===e.currentTarget)setShowHistory(false);}},
       React.createElement("div",{style:{background:C.white,borderRadius:18,padding:16,width:"100%",maxWidth:440,maxHeight:"86vh",display:"flex",flexDirection:"column"}},
         React.createElement("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:6}},
@@ -3315,23 +3449,21 @@ export default function App(){
         },style:{width:"100%",padding:"11px",borderRadius:10,border:"none",background:C.teal,color:C.white,cursor:"pointer",fontSize:13,fontWeight:700,marginTop:10}},"📋 複製備份內容（共 "+exportSingleJson.length+" 字元）"):null,
         (!exportSingleLoading)?React.createElement("button",{onClick:function(){var ok=downloadTextFile(((exportSingleTrip&&exportSingleTrip.name)?exportSingleTrip.name:"旅行")+"_備份_"+bkDateStr()+".json",exportSingleJson);if(ok)showCopyToast("已下載備份檔（若沒看到，請到「檔案」App 的下載項目找）");else showAlertMsg("這個環境不允許直接下載檔案，請改用「複製備份內容」。");},style:{width:"100%",padding:"11px",minHeight:44,borderRadius:10,border:"1.5px solid "+C.teal,background:C.white,color:C.teal,cursor:"pointer",fontSize:13,fontWeight:700,marginTop:8}},"⬇️ 下載成備份檔（大檔案建議用這個）"):null,
         React.createElement("div",{style:{marginTop:14,paddingTop:12,borderTop:"1px dashed "+C.border}},
-          React.createElement("div",{style:{fontSize:13,fontWeight:700,color:C.navy,marginBottom:4}},"📲 分享給另一支手機"),
-          React.createElement("div",{style:{fontSize:11,color:C.mid,lineHeight:1.6,marginBottom:8}},"產生 8 碼分享碼，7 天內有效，對方輸入或掃描就能還原，不用複製貼上。知道分享碼的人都能看到這個旅行，請只傳給信任的人。"),
-          React.createElement("label",{style:{display:"flex",alignItems:"center",gap:6,fontSize:12,color:C.navy,marginBottom:8,cursor:"pointer"}},
-            React.createElement("input",{type:"checkbox",checked:shareExcludeDocs,onChange:function(e){setShareExcludeDocs(e.target.checked);}}),"不包含「文件」（護照、機票截圖等）"),
-          shareInfo&&shareInfo.code?React.createElement("div",{style:{background:C.light,borderRadius:12,padding:12,textAlign:"center",marginBottom:8}},
-            React.createElement("div",{style:{fontSize:11,color:C.mid}},"分享碼"),
-            React.createElement("div",{style:{fontSize:26,fontWeight:800,letterSpacing:4,color:C.navy,margin:"4px 0"}},shareInfo.code),
-            React.createElement("div",{style:{fontSize:10,color:C.mid,marginBottom:8}},"有效至 "+(new Date(shareInfo.expiresAt).getMonth()+1)+"/"+new Date(shareInfo.expiresAt).getDate()),
+          React.createElement("div",{style:{fontSize:13,fontWeight:700,color:C.navy,marginBottom:4}},"🔗 分享唯讀連結"),
+          React.createElement("div",{style:{fontSize:11,color:C.mid,lineHeight:1.6,marginBottom:8}},"產生一個連結，對方打開就只會看到「這一個行程」：不用註冊、看不到你的其他旅行，也不能修改。你修改行程後約 5 秒會自動更新，對方重新整理就能看到最新內容。「文件」（護照、機票截圖）和記帳簿不會被分享。"),
+          (shareInfo&&shareInfo.code)?React.createElement("div",{style:{background:C.light,borderRadius:12,padding:12,textAlign:"center",marginBottom:8}},
             shareInfo.link?React.createElement("img",{src:"https://api.qrserver.com/v1/create-qr-code/?size=180x180&margin=6&data="+encodeURIComponent(shareInfo.link),alt:"QR",width:150,height:150,style:{borderRadius:8,background:C.white}}):null,
-            React.createElement("div",{style:{display:"flex",gap:8,marginTop:8}},
+            React.createElement("div",{style:{fontSize:11,color:C.navy,wordBreak:"break-all",margin:"8px 0",userSelect:"all"}},shareInfo.link||shareInfo.code),
+            React.createElement("div",{style:{display:"flex",gap:8,flexWrap:"wrap"}},
               React.createElement("button",{onClick:function(){
-                var txt=shareInfo.link?("旅行分享碼："+shareInfo.code+"\n"+shareInfo.link):("旅行分享碼："+shareInfo.code);
-                if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(txt).then(function(){showCopyToast("已複製分享碼");}).catch(function(){showAlertMsg("自動複製失敗，請手動記下分享碼："+shareInfo.code);});}
-                else{showAlertMsg("請手動記下分享碼："+shareInfo.code);}
-              },style:{flex:1,padding:"10px",minHeight:42,borderRadius:10,border:"none",background:C.teal,color:C.white,fontSize:13,fontWeight:700,cursor:"pointer"}},"📋 複製分享碼／連結"))):null,
-          (shareInfo&&shareInfo.error)?React.createElement("div",{style:{fontSize:12,color:"#B05050",marginBottom:8}},"產生失敗："+shareInfo.error):null,
-          React.createElement("button",{onClick:function(){if(exportSingleTrip)shareTripNow(exportSingleTrip);},disabled:!!(shareInfo&&shareInfo.loading)||!exportSingleTrip,style:{width:"100%",padding:"11px",minHeight:44,borderRadius:10,border:"1.5px solid "+C.teal,background:C.white,color:C.teal,fontSize:13,fontWeight:700,cursor:"pointer"}},(shareInfo&&shareInfo.loading)?"產生中…":(shareInfo&&shareInfo.code?"重新產生分享碼":"🔗 產生分享碼"))),
+                var txt=shareInfo.link||shareInfo.code;
+                if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(txt).then(function(){showCopyToast("已複製分享連結");}).catch(function(){showAlertMsg("自動複製失敗，請手動選取上方連結複製。");});}
+                else{showAlertMsg("請手動選取上方連結複製。");}
+              },style:{flex:"1 1 100%",padding:"10px",minHeight:42,borderRadius:10,border:"none",background:C.teal,color:C.white,fontSize:13,fontWeight:700,cursor:"pointer"}},"📋 複製連結"),
+              React.createElement("button",{onClick:function(){if(exportSingleTrip)refreshViewShare(exportSingleTrip);},style:{flex:1,padding:"10px",minHeight:42,borderRadius:10,border:"1.5px solid "+C.teal,background:C.white,color:C.teal,fontSize:12,fontWeight:700,cursor:"pointer"}},"↻ 立即更新"),
+              React.createElement("button",{onClick:function(){if(exportSingleTrip)stopViewShare(exportSingleTrip);},style:{flex:1,padding:"10px",minHeight:42,borderRadius:10,border:"1.5px solid "+C.border,background:C.white,color:"#B05050",fontSize:12,fontWeight:700,cursor:"pointer"}},"停止分享"))):null,
+          (shareInfo&&shareInfo.error)?React.createElement("div",{style:{fontSize:12,color:"#B05050",marginBottom:8}},"操作失敗："+shareInfo.error):null,
+          (!(shareInfo&&shareInfo.code))?React.createElement("button",{onClick:function(){if(exportSingleTrip)startViewShare(exportSingleTrip);},disabled:!!(shareInfo&&shareInfo.loading)||!exportSingleTrip,style:{width:"100%",padding:"11px",minHeight:44,borderRadius:10,border:"1.5px solid "+C.teal,background:C.white,color:C.teal,fontSize:13,fontWeight:700,cursor:"pointer"}},(shareInfo&&shareInfo.loading)?"處理中…":"🔗 產生分享連結"):null),
         React.createElement("div",{style:{fontSize:11,color:C.mid,marginTop:6}},"還原時到「📂 還原」貼上這段內容即可，系統會自動辨識這是單一計畫的備份。"))):null,
 
     showImport ? React.createElement("div", {style:{position:"fixed",inset:0,background:"rgba(78,85,92,.6)",zIndex:9000,display:"flex",alignItems:"center",justifyContent:"center",padding:20}, onClick:function(e){if(e.target===e.currentTarget){setShowImport(false);setImportText("");}}},

@@ -29,8 +29,9 @@
 <body>
 <div id="root"></div>
 
-<!-- Firebase：把資料儲存接到雲端資料庫，取代原本 Claude 平台專屬的 window.storage -->
+<!-- Firebase：資料庫（Firestore）＋ 登入（Authentication） -->
 <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js"></script>
 <script>
   var firebaseConfig = {
@@ -44,17 +45,58 @@
   };
   firebase.initializeApp(firebaseConfig);
   var db = firebase.firestore();
-  var COLLECTION = "travel_app_storage";
-  // 這個 App 大量使用中文，中文字在存進 Firestore 時通常佔 3 bytes，但 JS 字串長度只算 1 個字元，
-  // 所以門檻要用「假設全部都是中文字」這種最保守的方式抓，才能保證切出來的每一片絕對不會超過 Firestore 單一文件 1MB 的限制
-  var CHUNK_SIZE = 280000;
+  var auth = firebase.auth();
+  window.__auth = auth;
+  window.__uid = null;
+  window.__userEmail = "";
 
-  // 提供跟 Claude 平台原本一樣的 window.storage 介面（get/set/delete/list），
-  // 資料太大時（超過約 900KB）會自動切成多片分開存進子集合，讀取時自動拼回來，
-  // 避免超過 Firestore 單一文件 1MB 的限制
+  // 中文字存進 Firestore 通常佔 3 bytes，單一文件上限 1MB，所以用最保守的片大小切片
+  var CHUNK_SIZE = 280000;
+  // 每個人的資料都放在自己的空間：users/<uid>/storage/<key>；
+  // 分享碼（share_ 開頭）放在 shared_trips，讓別人輸入分享碼時讀得到
+  function refFor(key){
+    if(key.indexOf("share_")===0||key.indexOf("view_")===0) return db.collection("shared_trips").doc(key);
+    if(!window.__uid) return null;
+    return db.collection("users").doc(window.__uid).collection("storage").doc(key);
+  }
+  function parentExtra(key){ return key.indexOf("view_")===0 ? {ownerUid: window.__uid} : {}; }
+  // 唯讀分享連結（?v=分享碼）：不用登入，直接讀 shared_trips/view_<碼>，整個 App 只會看到這一個行程
+  var VIEW_CODE = (function(){var m=/[?&]v=([A-Za-z0-9]+)/.exec(window.location.search||"");return m?m[1].toUpperCase():null;})();
+  window.__viewerCode = VIEW_CODE;
+  var viewerPromise = null;
+  function viewerData(){
+    if(!viewerPromise){
+      var r = db.collection("shared_trips").doc("view_"+VIEW_CODE);
+      viewerPromise = r.get().then(function(doc){
+        if(!doc.exists) return null;
+        var data = doc.data();
+        if(data.chunked){
+          return r.collection("chunks").orderBy("index").get().then(function(snap){var parts=[];snap.forEach(function(d){parts.push(d.data().part);});return parts.join("");});
+        }
+        return data.value;
+      });
+    }
+    return viewerPromise;
+  }
+  window.__viewerData = viewerData;
+  function viewerGet(key){
+    if(key==="trips_index_v1"){
+      return viewerData().then(function(v){
+        if(!v) return {key:key,value:null};
+        var d={};try{d=JSON.parse(v);}catch(e){}
+        return {key:key,value:JSON.stringify([{id:"shared",name:d.tripName||"分享的行程",startDate:d.startDate||"",endDate:d.endDate||"",locCount:(d.locs||[]).length,icon:"✈️"}])};
+      });
+    }
+    if(key==="trip_v1_shared") return viewerData().then(function(v){return {key:key,value:v};});
+    return Promise.resolve({key:key,value:null});
+  }
+  function needLogin(){ return Promise.reject(new Error("尚未登入，請重新開啟 App 並登入")); }
+
+  // 提供跟 Claude 平台原本一樣的 window.storage 介面（get/set/delete/list），資料太大時自動切片
   window.storage = {
     get: function(key, shared){
-      var docRef = db.collection(COLLECTION).doc(key);
+      if(window.__viewerCode) return viewerGet(key);
+      var docRef = refFor(key); if(!docRef) return needLogin();
       return docRef.get().then(function(doc){
         if(!doc.exists) return {key:key, value:null, shared:!!shared};
         var data = doc.data();
@@ -69,12 +111,14 @@
       });
     },
     set: function(key, value, shared){
-      var docRef = db.collection(COLLECTION).doc(key);
+      if(window.__viewerCode) return Promise.resolve({key:key,value:value,shared:!!shared});
+      var docRef = refFor(key); if(!docRef) return needLogin();
+      var extra = parentExtra(key);
       if(!value||value.length<=CHUNK_SIZE){
         return docRef.collection("chunks").get().then(function(snap){
           var batch=db.batch();
           snap.forEach(function(d){batch.delete(d.ref);});
-          batch.set(docRef,{value:value,chunked:false,updatedAt:Date.now()});
+          batch.set(docRef,Object.assign({value:value,chunked:false,updatedAt:Date.now()},extra));
           return batch.commit();
         }).then(function(){return {key:key,value:value,shared:!!shared};});
       }
@@ -83,7 +127,7 @@
       return docRef.collection("chunks").get().then(function(oldSnap){
         var batch=db.batch();
         oldSnap.forEach(function(d){batch.delete(d.ref);});
-        batch.set(docRef,{chunked:true,chunkCount:chunks.length,updatedAt:Date.now()});
+        batch.set(docRef,Object.assign({chunked:true,chunkCount:chunks.length,updatedAt:Date.now()},extra));
         chunks.forEach(function(part,idx){
           var chunkRef=docRef.collection("chunks").doc(("00000"+idx).slice(-5));
           batch.set(chunkRef,{index:idx,part:part});
@@ -92,7 +136,8 @@
       }).then(function(){return {key:key,value:value,shared:!!shared};});
     },
     delete: function(key, shared){
-      var docRef = db.collection(COLLECTION).doc(key);
+      if(window.__viewerCode) return Promise.resolve({key:key,deleted:true,shared:!!shared});
+      var docRef = refFor(key); if(!docRef) return needLogin();
       return docRef.collection("chunks").get().then(function(snap){
         var batch=db.batch();
         snap.forEach(function(d){batch.delete(d.ref);});
@@ -101,10 +146,31 @@
       }).then(function(){return {key:key,deleted:true,shared:!!shared};});
     },
     list: function(prefix, shared){
-      return db.collection(COLLECTION).get().then(function(snap){
+      if(window.__viewerCode) return Promise.resolve({keys:[],prefix:prefix,shared:!!shared});
+      if(!window.__uid) return needLogin();
+      return db.collection("users").doc(window.__uid).collection("storage").get().then(function(snap){
         var keys=[];
         snap.forEach(function(doc){if(!prefix||doc.id.indexOf(prefix)===0)keys.push(doc.id);});
         return {keys:keys,prefix:prefix,shared:!!shared};
+      });
+    }
+  };
+
+  // 舊版（尚未有登入時）的公用資料：只用來「搬移舊資料」，需要在 Firebase 規則裡開放給你的帳號才讀得到
+  var LEGACY_COLLECTION = "travel_app_storage";
+  window.legacyStorage = {
+    list: function(){
+      return db.collection(LEGACY_COLLECTION).get().then(function(snap){var k=[];snap.forEach(function(d){k.push(d.id);});return k;});
+    },
+    get: function(key){
+      var r=db.collection(LEGACY_COLLECTION).doc(key);
+      return r.get().then(function(doc){
+        if(!doc.exists) return null;
+        var data=doc.data();
+        if(data.chunked){
+          return r.collection("chunks").orderBy("index").get().then(function(snap){var parts=[];snap.forEach(function(d){parts.push(d.data().part);});return parts.join("");});
+        }
+        return data.value;
       });
     }
   };
@@ -116,12 +182,97 @@
   window.React = ReactNS;
 </script>
 
-<!-- 啟動 App -->
+<!-- 啟動 App：先檢查登入狀態，沒登入就顯示登入畫面 -->
 <script type="module">
   import { createRoot } from "react-dom/client";
   import App from "./app.js";
-  var root = createRoot(document.getElementById("root"));
-  root.render(window.React.createElement(App));
+  var R = window.React;
+  var h = R.createElement;
+  var NAVY="#4E555C", TEAL="#7FA5A4", BORDER="#D7E4E3", LIGHT="#F8F6EE", MID="#6E9291";
+
+  function errMsg(err){
+    var c = err && err.code ? err.code : "";
+    var map = {
+      "auth/invalid-email":"電子郵件格式不正確",
+      "auth/missing-email":"請輸入電子郵件",
+      "auth/missing-password":"請輸入密碼",
+      "auth/user-not-found":"找不到這個帳號，請確認電子郵件，或按「註冊新帳號」",
+      "auth/wrong-password":"密碼不正確",
+      "auth/invalid-credential":"電子郵件或密碼不正確",
+      "auth/invalid-login-credentials":"電子郵件或密碼不正確",
+      "auth/email-already-in-use":"這個電子郵件已經註冊過了，請直接登入",
+      "auth/weak-password":"密碼太簡單，至少需要 6 個字元",
+      "auth/too-many-requests":"嘗試次數太多，請稍後再試",
+      "auth/network-request-failed":"網路連線失敗，請確認網路後再試",
+      "auth/operation-not-allowed":"尚未在 Firebase 後台啟用「電子郵件／密碼」登入方式",
+      "auth/user-disabled":"這個帳號已被停用"
+    };
+    return map[c] || ("發生錯誤："+((err&&err.message)?err.message:err));
+  }
+
+  function LoginScreen(){
+    var modeS=R.useState("login");var mode=modeS[0],setMode=modeS[1];
+    var emailS=R.useState("");var email=emailS[0],setEmail=emailS[1];
+    var pwS=R.useState("");var pw=pwS[0],setPw=pwS[1];
+    var busyS=R.useState(false);var busy=busyS[0],setBusy=busyS[1];
+    var msgS=R.useState(null);var msg=msgS[0],setMsg=msgS[1];
+    var inp={width:"100%",boxSizing:"border-box",padding:"13px 14px",border:"1.5px solid "+BORDER,borderRadius:12,fontSize:16,background:"#fff",color:NAVY,outline:"none",minHeight:50};
+    function submit(e){
+      if(e&&e.preventDefault)e.preventDefault();
+      if(busy)return;
+      setMsg(null);setBusy(true);
+      var p = mode==="signup" ? auth.createUserWithEmailAndPassword(email.trim(),pw) : auth.signInWithEmailAndPassword(email.trim(),pw);
+      p.then(function(){setBusy(false);}).catch(function(err){setBusy(false);setMsg({type:"err",text:errMsg(err)});});
+    }
+    function reset(){
+      if(!email.trim()){setMsg({type:"err",text:"請先在上面輸入電子郵件，再按「忘記密碼」"});return;}
+      setBusy(true);setMsg(null);
+      auth.sendPasswordResetEmail(email.trim()).then(function(){setBusy(false);setMsg({type:"ok",text:"已寄出重設密碼的信，請到信箱查看（也看一下垃圾郵件匣）"});}).catch(function(err){setBusy(false);setMsg({type:"err",text:errMsg(err)});});
+    }
+    return h("div",{style:{height:"100%",overflowY:"auto",background:LIGHT,display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",padding:"24px 22px",boxSizing:"border-box"}},
+      h("div",{style:{width:"100%",maxWidth:380}},
+        h("div",{style:{textAlign:"center",marginBottom:22}},
+          h("div",{style:{fontSize:44}},"✈️"),
+          h("div",{style:{fontSize:22,fontWeight:700,color:NAVY,marginTop:6}},"旅行規劃"),
+          h("div",{style:{fontSize:13,color:MID,marginTop:4}},mode==="signup"?"建立你自己的帳號，旅行資料只有你看得到":"登入後使用你自己的旅行資料")),
+        h("form",{onSubmit:submit,style:{display:"flex",flexDirection:"column",gap:10}},
+          h("input",{type:"email",autoComplete:"email",placeholder:"電子郵件",value:email,onChange:function(e){setEmail(e.target.value);},style:inp}),
+          h("input",{type:"password",autoComplete:mode==="signup"?"new-password":"current-password",placeholder:mode==="signup"?"密碼（至少 6 個字元）":"密碼",value:pw,onChange:function(e){setPw(e.target.value);},style:inp}),
+          msg?h("div",{style:{fontSize:13,lineHeight:1.6,padding:"9px 12px",borderRadius:10,background:msg.type==="ok"?"#E4F2EC":"#FBEAEA",color:msg.type==="ok"?"#2F6B50":"#A04444"}},msg.text):null,
+          h("button",{type:"submit",disabled:busy,style:{padding:"14px",minHeight:50,borderRadius:12,border:"none",background:busy?"#B9C9C8":TEAL,color:"#fff",fontSize:16,fontWeight:700,cursor:"pointer"}},busy?"請稍候…":(mode==="signup"?"註冊並登入":"登入"))),
+        h("div",{style:{display:"flex",justifyContent:"space-between",marginTop:14,fontSize:13}},
+          h("button",{onClick:function(){setMode(mode==="signup"?"login":"signup");setMsg(null);},style:{background:"none",border:"none",color:TEAL,fontSize:14,fontWeight:600,cursor:"pointer",padding:"10px 4px",minHeight:44}},mode==="signup"?"已有帳號？登入":"註冊新帳號"),
+          mode==="login"?h("button",{onClick:reset,style:{background:"none",border:"none",color:MID,fontSize:14,cursor:"pointer",padding:"10px 4px",minHeight:44}},"忘記密碼"):null)));
+  }
+
+  function ViewerRoot(){
+    var sS=R.useState("loading");var st=sS[0],setSt=sS[1];
+    R.useEffect(function(){
+      window.__viewerData().then(function(v){setSt(v?"ok":"gone");}).catch(function(){setSt("err");});
+    },[]);
+    var box=function(icon,title,sub){return h("div",{style:{height:"100%",display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",padding:24,textAlign:"center",background:LIGHT}},
+      h("div",{style:{fontSize:44}},icon),h("div",{style:{fontSize:17,fontWeight:700,color:NAVY,marginTop:8}},title),h("div",{style:{fontSize:13,color:MID,marginTop:6,lineHeight:1.7}},sub));};
+    if(st==="loading") return box("✈️","載入分享的行程中…","");
+    if(st==="gone") return box("🔒","這個分享連結已失效或不存在","分享者可能已經停止分享，請向對方確認新的連結。");
+    if(st==="err") return box("⚠️","讀取失敗","請確認網路連線後，重新整理頁面。");
+    return h(App,{key:"viewer"});
+  }
+
+  function Root(){
+    var sS=R.useState({ready:false,user:null});var s=sS[0],setS=sS[1];
+    R.useEffect(function(){
+      return auth.onAuthStateChanged(function(u){
+        window.__uid = u ? u.uid : null;
+        window.__userEmail = u ? (u.email||"") : "";
+        setS({ready:true,user:u});
+      });
+    },[]);
+    if(!s.ready) return h("div",{style:{height:"100%",display:"flex",alignItems:"center",justifyContent:"center",color:MID,fontSize:14}},"載入中…");
+    if(!s.user) return h(LoginScreen);
+    return h(App,{key:s.user.uid});
+  }
+
+  createRoot(document.getElementById("root")).render(h(window.__viewerCode?ViewerRoot:Root));
 </script>
 
 </body>

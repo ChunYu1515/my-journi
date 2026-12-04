@@ -251,7 +251,7 @@ function sequentialStorageWrites(items){
   return next();
 }
 
-function makeTripData(name){return {tripName:name||"新旅行計畫",startDate:"",endDate:"",totalDays:3,friends:[{id:uid(),name:""},{id:uid(),name:""}],locs:[],connectors:{},flights:{outbound:{},inbound:{}},wishlist:[],documents:{},docFolders:["出入境資料","機票","訂房明細","簽證","其他"],packing:{essential:[],other:[]},destinationCity:"",expenses:ensureBudgetPresets([])};}
+function makeTripData(name){return {tripName:name||"新旅行計畫",startDate:"",endDate:"",totalDays:3,friends:[{id:uid(),name:""},{id:uid(),name:""}],locs:[],connectors:{},flights:{outbound:{},inbound:{}},wishlist:[],documents:{},docFolders:["出入境資料","機票","訂房明細","簽證","其他"],packing:{essential:[],other:[]},destinationCity:"",cities:[],transfers:[],expenses:ensureBudgetPresets([])};}
 var DOC_FOLDERS=["出入境資料","機票","訂房明細","簽證","其他"];
 // 確保每個旅行計畫的記帳簿裡都有「機票」「住宿」這兩個預設項目（沒有才補，已存在的不會重複新增或覆蓋內容）
 function ensureBudgetPresets(expenses){
@@ -318,7 +318,7 @@ function AlertModal(props){
       React.createElement("div",{style:{fontSize:14,color:C.navy,marginBottom:18,lineHeight:1.6,whiteSpace:"pre-wrap"}},msg),
       React.createElement("button",{onClick:onClose,style:{width:"100%",padding:"10px",borderRadius:10,border:"none",background:C.teal,color:C.white,cursor:"pointer",fontSize:13,fontWeight:700}},"知道了")));
 }
-var CURRENCIES=["TWD","JPY","USD","KRW","EUR","GBP","THB","HKD","CNY","VND","SGD","AUD","CAD","MYR"];
+var CURRENCIES=["TWD","JPY","USD","KRW","EUR","GBP","CHF","CZK","HUF","PLN","SEK","NOK","DKK","THB","HKD","CNY","VND","SGD","AUD","CAD","MYR"];
 // 左滑刪除的通用外框，用移動門檻分辨「橫向滑動想刪除」跟「單純點擊裡面的按鈕」
 function SwipeToDeleteRow(props){
   var children=props.children,onDelete=props.onDelete;
@@ -350,7 +350,10 @@ function SwipeToDeleteRow(props){
 var PACK_SUBCATS=["盥洗","衣物","保健","電器","其他"];
 var FLOOR_OPTIONS=(function(){var arr=[];for(var i=6;i>=1;i--)arr.push("B"+i);for(var j=1;j<=99;j++)arr.push(j+"F");return arr;})();
 var EXPENSE_CATS=[{key:"flight",label:"機票",icon:"✈️"},{key:"stay",label:"住宿",icon:"🏨"},{key:"food",label:"餐食",icon:"🍜"},{key:"entertainment",label:"娛樂",icon:"🎢"},{key:"shopping",label:"購物",icon:"🛍️"},{key:"transport",label:"交通",icon:"🚌"},{key:"other",label:"其他",icon:"🎯"}];
-var TRANSPORT_SUBCATS=["計程車","地鐵/公車","包車","其他"];
+var TRANSPORT_SUBCATS=["計程車","地鐵/公車","包車","城市間移動","其他"];
+var TRANSFER_MODES=[{k:"高鐵/火車",i:"🚄"},{k:"飛機",i:"✈️"},{k:"巴士",i:"🚌"},{k:"租車/自駕",i:"🚗"},{k:"渡輪",i:"⛴️"},{k:"其他",i:"🧳"}];
+function transferModeIcon(m){var f=TRANSFER_MODES.find(function(x){return x.k===m;});return f?f.i:"🧳";}
+
 // 依交通卡填的「交通方式」文字，猜出對應的交通細項分類，猜不出來就算「其他」
 function guessTransportSubCat(mode,transitLine){
   if(mode){
@@ -384,6 +387,8 @@ function DocNoteModal(props){
 var PAYMENT_METHODS=["現金","信用卡","行動支付","其他"];
 function ExpenseModal(props){
   var item=props.item||{},friends=props.friends||[],locs=props.locs||[],onSave=props.onSave,onDelete=props.onDelete,onClose=props.onClose;
+  var cities=props.cities||[];
+  var cityIdS=useState(item.cityId||"");var cityId=cityIdS[0];var setCityId=cityIdS[1];
   var allNamed=friends.filter(function(f){return f.name&&f.name.trim();});
   var named=allNamed.filter(function(f){return !f.archived;}); // 新選擇只給未封存的旅伴
   var isAnchor=item.id==="preset_flight"||item.id==="preset_stay"; // 機票/住宿這兩個固定項目，分類鎖死不能改
@@ -414,7 +419,7 @@ function ExpenseModal(props){
   function doSave(){
     var validPayers=payers.filter(function(p){return p.friendId&&p.amount&&parseFloat(p.amount)>0;}).map(function(p){return {friendId:p.friendId,amount:parseFloat(p.amount)};});
     if(!name.trim()||!validPayers.length)return;
-    onSave(Object.assign({},item,{id:item.id||uid(),name:name.trim(),currency:currency,payers:validPayers,splitAmong:splitAmong,paymentMethod:paymentMethod,notes:notes.trim(),budgetCat:isAnchor?item.budgetCat:budgetCat,transportType:budgetCat==="transport"?transportType:null,fromLocId:budgetCat==="transport"?(fromLocId||null):null,toLocId:budgetCat==="transport"?(toLocId||null):null,createdAt:item.createdAt||Date.now()}));
+    onSave(Object.assign({},item,{id:item.id||uid(),name:name.trim(),currency:currency,payers:validPayers,splitAmong:splitAmong,paymentMethod:paymentMethod,notes:notes.trim(),cityId:cityId||null,budgetCat:isAnchor?item.budgetCat:budgetCat,transportType:budgetCat==="transport"?transportType:null,fromLocId:budgetCat==="transport"?(fromLocId||null):null,toLocId:budgetCat==="transport"?(toLocId||null):null,createdAt:item.createdAt||Date.now()}));
   }
   var canSave=name.trim()&&payers.some(function(p){return p.friendId&&p.amount&&parseFloat(p.amount)>0;});
   return React.createElement("div",{style:{position:"fixed",inset:0,background:"rgba(78,85,92,.5)",zIndex:9600,display:"flex",alignItems:"flex-end",justifyContent:"center"},onClick:function(e){if(e.target===e.currentTarget)onClose();}},
@@ -461,6 +466,8 @@ function ExpenseModal(props){
             React.createElement("button",{onClick:function(){setSplitAmong(function(s){return s.length?[]:named.map(function(f){return f.id;});});},style:{fontSize:11,color:C.teal,background:"none",border:"none",cursor:"pointer",fontWeight:600,flexShrink:0}},splitAmong.length?"清空":"全選")),
           splitAmong.length===0?React.createElement("div",{style:{fontSize:11,color:"#C07A3A",background:"#FFF3E0",borderRadius:8,padding:"7px 10px",marginBottom:8}},"👤 目前不平分，只會記錄在付款人自己的花費裡，不會出現在其他人的餘額計算中"):null,
           React.createElement("div",{style:{display:"flex",flexWrap:"wrap",gap:6}},named.concat(allNamed.filter(function(f){return f.archived&&splitAmong.indexOf(f.id)>=0;})).map(function(f){var checked=splitAmong.indexOf(f.id)>=0;return React.createElement("button",{key:f.id,onClick:function(){toggleSplit(f.id);},style:{padding:"6px 12px",borderRadius:20,border:"1.5px solid "+(checked?C.teal:C.border),background:checked?C.skyblue:C.light,color:C.navy,cursor:"pointer",fontSize:12,fontWeight:checked?700:500}},(checked?"✓ ":"")+f.name+(f.archived?"（已封存）":""));}))),
+        cities.length>0?React.createElement("div",{style:{background:C.white,borderRadius:14,padding:13}},React.createElement("div",{style:{fontSize:12,color:C.mid,marginBottom:4,fontWeight:600}},"所屬城市（選填，用來分城市看預算）"),
+          React.createElement("select",{value:cityId,onChange:function(e){setCityId(e.target.value);},style:Object.assign({},INP,{fontSize:13})},React.createElement("option",{value:""},"不指定"),cities.map(function(c){return React.createElement("option",{key:c.id,value:c.id},c.name||"（未命名）");}))):null,
         React.createElement("div",{style:{background:C.white,borderRadius:14,padding:13}},React.createElement("div",{style:{fontSize:12,color:C.mid,marginBottom:4,fontWeight:600}},"備註"),React.createElement("textarea",{value:notes,onChange:function(e){setNotes(e.target.value);},style:Object.assign({},INP,{minHeight:50,resize:"vertical"})})),
         React.createElement("div",{style:{display:"flex",gap:8}},
           item.id&&item.id!=="preset_flight"&&item.id!=="preset_stay"?React.createElement("button",{onClick:function(){onDelete(item.id);},style:{padding:"11px 14px",borderRadius:12,border:"1.5px solid #F5C6C6",color:"#C55",background:"#FFF5F5",cursor:"pointer",fontSize:13,fontWeight:600}},"🗑 刪除"):null,
@@ -1234,6 +1241,9 @@ export default function App(){
   var docFolderDeleteConfirmS=useState(null);var docFolderDeleteConfirm=docFolderDeleteConfirmS[0];var setDocFolderDeleteConfirm=docFolderDeleteConfirmS[1];
   var packingS=useState({essential:[],other:[]});var packing=packingS[0];var setPacking=packingS[1];
   var destinationCityS=useState("");var destinationCity=destinationCityS[0];var setDestinationCity=destinationCityS[1];
+  var citiesS=useState([]);var cities=citiesS[0];var setCities=citiesS[1];var showCitiesS=useState(false);var showCities=showCitiesS[0];var setShowCities=showCitiesS[1];
+  var transfersS=useState([]);var transfers=transfersS[0];var setTransfers=transfersS[1];var editTransferS=useState(null);var editTransfer=editTransferS[0];var setEditTransfer=editTransferS[1];var transferImgRef=useRef(null);
+  var showRouteS=useState(false);var showRoute=showRouteS[0];var setShowRoute=showRouteS[1];var budgetViewS=useState("all");var budgetView=budgetViewS[0];var setBudgetView=budgetViewS[1];
   var expensesS=useState([]);var expenses=expensesS[0];var setExpenses=expensesS[1];
   var expenseEditS=useState(null);var expenseEdit=expenseEditS[0];var setExpenseEdit=expenseEditS[1];
   var expenseTabS=useState("expenses");var expenseTab=expenseTabS[0];var setExpenseTab=expenseTabS[1];
@@ -1332,7 +1342,7 @@ export default function App(){
   function showCopyToast(msg){setCopyToast(msg);setTimeout(function(){setCopyToast(null);},1800);}
 
   // ── 把當前計畫 state 打包成物件 ──
-  function packCurrentTrip(){return {tripName:tripName,startDate:startDate,endDate:endDate,totalDays:totalDays,friends:friends,locs:locs,connectors:connectors,flights:flights,wishlist:wishlist,documents:documents,docFolders:docFolders,packing:packing,destinationCity:destinationCity,expenses:expenses};}
+  function packCurrentTrip(){return {tripName:tripName,startDate:startDate,endDate:endDate,totalDays:totalDays,friends:friends,locs:locs,connectors:connectors,flights:flights,wishlist:wishlist,documents:documents,docFolders:docFolders,packing:packing,destinationCity:destinationCity,cities:cities,transfers:transfers,expenses:expenses};}
 
   // ── 把計畫物件展開到 state ──
   function unpackTrip(data){
@@ -1341,7 +1351,7 @@ export default function App(){
     setTotalDays(data.totalDays||3);setFriends(data.friends||[{id:uid(),name:""},{id:uid(),name:""}]);
     setLocs(data.locs||[]);setConnectors(migrateConnectorsToPairs(data.locs||[],data.connectors||{}));setFlights(data.flights||{outbound:{},inbound:{}});
     setWishlist(data.wishlist||[]);setDocuments(data.documents||{});setDocFolders(data.docFolders&&data.docFolders.length?data.docFolders:DOC_FOLDERS.slice());setPacking(data.packing||{essential:[],other:[]});
-    setDestinationCity(data.destinationCity||"");
+    setDestinationCity(data.destinationCity||"");setCities(Array.isArray(data.cities)?data.cities:[]);setTransfers(Array.isArray(data.transfers)?data.transfers:[]);setEditTransfer(null);setShowCities(false);setShowRoute(false);setBudgetView("all");
     setExpenses(ensureBudgetPresets(data.expenses));
     setActiveDay(1);setView("plan");setSelectedId(null);setCurrentUID(null);
     setShowFriends(false);closeFlights();
@@ -1404,13 +1414,13 @@ export default function App(){
   useEffect(function(){
     if(!isLoadedRef.current)return;
     if(switchingRef.current)return;
-    var snap=JSON.stringify({tripName:tripName,startDate:startDate,endDate:endDate,totalDays:totalDays,locs:locs,connectors:connectors,friends:friends,flights:flights,wishlist:wishlist,documents:documents,docFolders:docFolders,packing:packing,destinationCity:destinationCity,expenses:expenses});
+    var snap=JSON.stringify({tripName:tripName,startDate:startDate,endDate:endDate,totalDays:totalDays,locs:locs,connectors:connectors,friends:friends,flights:flights,wishlist:wishlist,documents:documents,docFolders:docFolders,packing:packing,destinationCity:destinationCity,cities:cities,transfers:transfers,expenses:expenses});
     if(snap===lastSnapRef.current)return;
     userEditedRef.current=true;
     setSyncStatus("儲存中…");
     var savingTripId=currentTripId;
     var timer=setTimeout(function(){
-      var data={tripName:tripName,startDate:startDate,endDate:endDate,totalDays:totalDays,locs:locs,connectors:connectors,friends:friends,flights:flights,wishlist:wishlist,documents:documents,docFolders:docFolders,packing:packing,destinationCity:destinationCity,expenses:expenses};
+      var data={tripName:tripName,startDate:startDate,endDate:endDate,totalDays:totalDays,locs:locs,connectors:connectors,friends:friends,flights:flights,wishlist:wishlist,documents:documents,docFolders:docFolders,packing:packing,destinationCity:destinationCity,cities:cities,transfers:transfers,expenses:expenses};
       saveCurrentTrip(data,savingTripId);
       lastSnapRef.current=snap;userEditedRef.current=false;
       setSyncStatus("✓ 已同步");setTimeout(function(){setSyncStatus("");},2000);
@@ -1419,7 +1429,7 @@ export default function App(){
     // 清除函式：只要這個 effect 因為任何原因要重新執行（切換計畫、刪除計畫…）或元件卸載，
     // 一定會先跑這裡，確保「上一支計畫」殘留的計時器不會在背景延遲寫回、造成幽靈資料或覆蓋新資料。
     return function(){clearTimeout(timer);};
-  },[tripName,startDate,endDate,totalDays,locs,connectors,friends,flights,wishlist,documents,docFolders,packing,destinationCity,expenses]);
+  },[tripName,startDate,endDate,totalDays,locs,connectors,friends,flights,wishlist,documents,docFolders,packing,destinationCity,cities,transfers,expenses]);
 
   // ── 切換計畫 ──
   function switchTrip(targetId){
@@ -1686,6 +1696,8 @@ export default function App(){
           docFolders:Array.isArray(data.docFolders)&&data.docFolders.length?data.docFolders:DOC_FOLDERS.slice(),
           packing:data.packing&&typeof data.packing==="object"?data.packing:{essential:[],other:[]},
           destinationCity:data.destinationCity||"",
+          cities:Array.isArray(data.cities)?data.cities:[],
+          transfers:Array.isArray(data.transfers)?data.transfers:[],
           expenses:ensureBudgetPresets(Array.isArray(data.expenses)?data.expenses:[])
         };
         setSingleRestorePending(restoredData);
@@ -1847,6 +1859,81 @@ export default function App(){
 
   function getDayLabel(d){if(!startDate)return "第"+d+"天";var base=new Date(startDate);base.setDate(base.getDate()+d-1);return {line1:"第"+d+"天",line2:(base.getMonth()+1)+"/"+base.getDate()+"("+WEEKDAYS[base.getDay()]+")"} ;}
   function getDayDateStr(d){if(!startDate)return null;var base=new Date(startDate);base.setDate(base.getDate()+d-1);return base.toISOString().slice(0,10);}
+
+  // ── 城市段（多城市旅行）：每個城市涵蓋「第幾天～第幾天」，同一天以第一個符合的城市為準 ──
+  function cityOfDay(d){var n=Number(d);if(!n)return null;for(var i=0;i<cities.length;i++){var c=cities[i];if(n>=Number(c.startDay)&&n<=Number(c.endDay))return c;}return null;}
+  function cityQueryForDay(d){var c=cityOfDay(d);if(!c||!c.name||!c.name.trim())return "";return c.name.trim()+(c.country&&c.country.trim()?" "+c.country.trim():"");}
+  function dayOptLabel(d){var ds=getDayDateStr(d);return "第"+d+"天"+(ds?"（"+Number(ds.slice(5,7))+"/"+Number(ds.slice(8,10))+"）":"");}
+  function uncoveredDays(){var out=[];for(var d=1;d<=totalDays;d++){if(!cityOfDay(d))out.push(d);}return out;}
+  function cityOverlaps(c){return cities.some(function(o){return o.id!==c.id&&Number(o.startDay)<=Number(c.endDay)&&Number(o.endDay)>=Number(c.startDay);});}
+  function updCity(id,patch){setCities(function(arr){return arr.map(function(c){return c.id===id?Object.assign({},c,patch):c;});});}
+  function delCity(id){setCities(function(arr){return arr.filter(function(c){return c.id!==id;});});setTransfers(function(arr){return arr.filter(function(t){return t.fromCityId!==id&&t.toCityId!==id;});});}
+  function addCity(){
+    var last=cities.length?Math.max.apply(null,cities.map(function(c){return Number(c.endDay)||0;})):0;
+    var s=Math.min(totalDays,last+1);
+    var e=Math.min(totalDays,s+1);
+    var prevCur=cities.length?cities[cities.length-1].currency:"EUR";
+    setCities(function(arr){return arr.concat([{id:uid(),name:"",country:"",startDay:s,endDay:e,currency:prevCur||"EUR",lodging:""}]);});
+  }
+
+  // ── 城市間移動：兩個城市之間的交通（高鐵/火車/飛機…），費用算在「出發城市」並自動進預估旅費的交通 ──
+  function cityNameById(id){var c=cities.find(function(x){return x.id===id;});return c&&c.name?c.name:"（未命名）";}
+  function findTransfer(fromId,toId){return transfers.find(function(t){return t.fromCityId===fromId&&t.toCityId===toId;})||null;}
+  function openTransfer(fromCity,toCity){
+    var ex=findTransfer(fromCity.id,toCity.id);
+    if(ex){setEditTransfer(Object.assign({},ex));return;}
+    setEditTransfer({id:uid(),fromCityId:fromCity.id,toCityId:toCity.id,day:Number(toCity.startDay)||1,mode:"高鐵/火車",depTime:"",arrTime:"",depStation:"",arrStation:"",bookingRef:"",seat:"",estCost:"",estCurrency:fromCity.currency||"EUR",costUnit:"perPerson",url:"",image:"",notes:"",_isNew:true});
+  }
+  function saveTransfer(t){
+    var clean=Object.assign({},t);delete clean._isNew;
+    setTransfers(function(arr){var has=arr.some(function(x){return x.id===clean.id;});return has?arr.map(function(x){return x.id===clean.id?clean:x;}):arr.concat([clean]);});
+    setEditTransfer(null);
+  }
+  function deleteTransfer(id){setTransfers(function(arr){return arr.filter(function(x){return x.id!==id;});});setEditTransfer(null);}
+  function transfersOfDay(d){return transfers.filter(function(t){return Number(t.day)===Number(d)&&cities.some(function(c){return c.id===t.fromCityId;})&&cities.some(function(c){return c.id===t.toCityId;});});}
+  function transferSummary(t){
+    var parts=[];
+    if(t.depTime||t.arrTime)parts.push((t.depTime||"--:--")+" → "+(t.arrTime||"--:--"));
+    if(t.estCost)parts.push(t.estCurrency+" "+t.estCost+(t.costUnit==="perPerson"?"/人":"（全部）"));
+    return parts.join(" · ");
+  }
+
+  // ── 路線總覽／分城市預算 ──
+  var BUCKET_META=[{k:"flight",i:"✈️",l:"機票"},{k:"stay",i:"🏨",l:"住宿"},{k:"food",i:"🍜",l:"餐食"},{k:"entertainment",i:"🎢",l:"娛樂"},{k:"transport",i:"🚌",l:"交通"},{k:"shopping",i:"🛍️",l:"購物"},{k:"other",i:"🎯",l:"其他"}];
+  function cityIdOfDay(d){var c=cityOfDay(d);return c?c.id:null;}
+  function sortedCities(){return cities.slice().sort(function(a,b){return Number(a.startDay)-Number(b.startDay);});}
+  function dayRangeLabel(c){
+    var a=Number(c.startDay),z=Number(c.endDay);
+    var da=getDayDateStr(a),dz=getDayDateStr(z);
+    var s="第"+a+(z!==a?"–"+z:"")+"天";
+    if(da&&dz)s+="（"+Number(da.slice(5,7))+"/"+Number(da.slice(8,10))+(z!==a?"–"+Number(dz.slice(5,7))+"/"+Number(dz.slice(8,10)):"")+"）";
+    return s;
+  }
+  function renderCityBudget(b){
+    var groups=sortedCities().map(function(c){return {id:c.id,title:"📍 "+(c.name||"（未命名）")+(c.country?" · "+c.country:""),sub:dayRangeLabel(c)};});
+    groups.push({id:"_none",title:"📦 未指定城市",sub:"記帳時選擇「所屬城市」，就能歸到對應城市"});
+    var out=[];
+    groups.forEach(function(g){
+      var bc=(b.byCity&&b.byCity[g.id])||{};
+      var rowsC=BUCKET_META.filter(function(m){return bc[m.k]>0;});
+      var tot=0,totNoShop=0;
+      BUCKET_META.forEach(function(m){var v=bc[m.k]||0;tot+=v;if(m.k!=="shopping")totNoShop+=v;});
+      if(g.id==="_none"&&tot===0)return;
+      out.push(React.createElement("div",{key:g.id,style:{background:C.white,borderRadius:12,padding:"12px",marginBottom:8}},
+        React.createElement("div",{style:{display:"flex",alignItems:"center",gap:8}},
+          React.createElement("div",{style:{flex:1,minWidth:0}},
+            React.createElement("div",{style:{fontSize:14,fontWeight:700,color:C.navy}},g.title),
+            React.createElement("div",{style:{fontSize:10,color:C.mid,marginTop:2}},g.sub)),
+          React.createElement("div",{style:{textAlign:"right"}},
+            React.createElement("div",{style:{fontSize:15,fontWeight:700,color:C.teal}},"NT$ "+tot.toFixed(0)),
+            React.createElement("div",{style:{fontSize:10,color:C.mid}},"每人約 NT$ "+(totNoShop/b.perPersonCount).toFixed(0)))),
+        rowsC.length?React.createElement("div",{style:{marginTop:8,paddingTop:8,borderTop:"1px dashed "+C.border,display:"flex",flexDirection:"column",gap:4}},
+          rowsC.map(function(m){return React.createElement("div",{key:m.k,style:{display:"flex",justifyContent:"space-between",fontSize:12,color:C.navy}},React.createElement("span",null,m.i+" "+m.l),React.createElement("span",{style:{fontWeight:600}},"NT$ "+bc[m.k].toFixed(0)));})):
+          React.createElement("div",{style:{fontSize:11,color:C.mid,marginTop:6}},"還沒有花費")));
+    });
+    out.push(React.createElement("div",{key:"_note",style:{fontSize:10,color:C.mid,lineHeight:1.6,marginBottom:6}},"歸屬規則：行程卡依排在第幾天對應城市；交通卡依出發地點那天的城市；城市間移動算在出發城市；記帳支出依「所屬城市」欄位；願望清單依預計購買日。每人約＝不含購物，依 "+b.perPersonCount+" 位旅伴平均。"));
+    return out;
+  }
   function handleEndChange(val){setPendingEnd(val);if(val&&startDate){var d1=new Date(startDate),d2=new Date(val);if(d2>=d1){var diff=Math.round((d2-d1)/864e5)+1;setTotalDays(diff);setEndDate(val);setShowDateInput(false);setPendingEnd("");if(activeDay>diff)setActiveDay(1);}}}
   // 交通資訊現在綁定「這個位置的地點卡」跟「下一個位置的地點卡」這兩張卡片本身，不是綁定第幾個位置；
   // dayLocsArr 需要傳入「當天依序排好的地點陣列」，這樣才能正確找出第 i、i+1 個位置實際是哪兩張卡
@@ -1948,8 +2035,8 @@ export default function App(){
       return total;
     }
     // 每一筆貢獻到某個分類的錢，額外記一筆明細（來源名稱＋金額），用來在預估旅費裡展開查看是哪一筆造成的
-    function addItem(bucket,label,amount,sourceIcon){
-      items[bucket].push({label:label,amount:amount,icon:sourceIcon});
+    function addItem(bucket,label,amount,sourceIcon,cityId){
+      items[bucket].push({label:label,amount:amount,icon:sourceIcon,cityId:cityId||null});
     }
     // 記帳簿裡每一筆支出，依它的分類（budgetCat）分別算進對應的類別；交通類的還會再細分子分類
     expenses.forEach(function(exp){
@@ -1974,7 +2061,7 @@ export default function App(){
           var toL=locs.find(function(l){return l.id===exp.toLocId;});
           if(fromL&&toL)expLabel=exp.name+"（"+fromL.name+" → "+toL.name+"）";
         }
-        addItem(bucket,expLabel,expTotal,"📒");
+        addItem(bucket,expLabel,expTotal,"📒",exp.cityId||null);
       }
     });
     // 餐食：美食／咖啡廳／酒吧分類的行程卡預估花費
@@ -1992,13 +2079,13 @@ export default function App(){
       else if(cat==="景點"||cat==="集合點"||cat==="其他")bucket="entertainment";
       if(!bucket)return;
       var added=addCost(bucket,loc.estCost,loc.estCurrency,loc.costUnit);
-      if(added!=null)addItem(bucket,loc.name,added,"📍");
+      if(added!=null)addItem(bucket,loc.name,added,"📍",cityIdOfDay(loc.day));
     });
     // 購物：願望清單裡每個商品的金額 × 數量，獨立算成一個分類（不再併進娛樂）
     wishlist.forEach(function(w){
       if(!w.price)return;
       var added=addCost("shopping",w.price*(w.qty||1),w.currency,"total");
-      if(added!=null)addItem("shopping",w.name,added,"🛍️");
+      if(added!=null)addItem("shopping",w.name,added,"🛍️",w.day?cityIdOfDay(w.day):null);
     });
     // 交通費：所有交通卡每一段（legs）填的預估花費，也相容舊版掛在整個交通卡上的花費欄位；
     // 細項分類依這一段填的「交通方式」文字去猜（計程車／捷運公車／包車…），猜不出來才算「其他」；
@@ -2006,12 +2093,13 @@ export default function App(){
     Object.keys(connectors).forEach(function(k){
       var c=connectors[k];
       if(!c)return;
-      var routeLabel="";
+      var routeLabel="";var connCityId=null;
       if(k.indexOf("p_")===0){
         var idsPart=k.slice(2).split("_");
         var fromLoc=locs.find(function(l){return l.id===idsPart[0];});
         var toLoc=locs.find(function(l){return l.id===idsPart[1];});
         if(fromLoc&&toLoc)routeLabel=fromLoc.name+" → "+toLoc.name;
+        if(fromLoc)connCityId=cityIdOfDay(fromLoc.day);
       }
       function labelFor(mode){
         var modeLabel=mode?mode+"：":"";
@@ -2023,17 +2111,29 @@ export default function App(){
           var added=addCost("transport",parseFloat(lg.estCost),lg.estCurrency,lg.costUnit);
           if(added!=null){
             transportBreakdown[guessTransportSubCat(lg.transitMode,lg.transitLine)]+=added;
-            addItem("transport",labelFor(lg.transitMode||lg.transitLine),added,"🚌");
+            addItem("transport",labelFor(lg.transitMode||lg.transitLine),added,"🚌",connCityId);
           }
         });
       }else if(c.estCost){
         var added2=addCost("transport",parseFloat(c.estCost),c.estCurrency,c.costUnit);
         if(added2!=null){
           transportBreakdown[guessTransportSubCat(c.transitMode,c.transitLine)]+=added2;
-          addItem("transport",labelFor(c.transitMode||c.transitLine),added2,"🚌");
+          addItem("transport",labelFor(c.transitMode||c.transitLine),added2,"🚌",connCityId);
         }
       }
     });
+    // 城市間移動：費用算在「出發城市」，歸入交通的「城市間移動」子分類
+    transfers.forEach(function(t){
+      if(!t.estCost)return;
+      var added=addCost("transport",parseFloat(t.estCost),t.estCurrency,t.costUnit);
+      if(added!=null){
+        transportBreakdown["城市間移動"]+=added;
+        items.transport.push({label:"城市間："+(t.mode||"")+" "+cityNameById(t.fromCityId)+" → "+cityNameById(t.toCityId),amount:added,icon:transferModeIcon(t.mode),cityId:t.fromCityId});
+      }
+    });
+    // 依城市彙整：每筆明細都帶 cityId（沒指定的歸到 _none）
+    var byCity={};
+    Object.keys(items).forEach(function(bucket){items[bucket].forEach(function(it){var k=it.cityId||"_none";if(!byCity[k])byCity[k]={};byCity[k][bucket]=(byCity[k][bucket]||0)+it.amount;});});
     // 每個分類底下的明細都依金額由大到小排，超出預期的那一筆自然會排在最上面
     Object.keys(items).forEach(function(bucket){items[bucket].sort(function(a,b){return b.amount-a.amount;});});
     var flightPerPerson=cats.flight/namedCount;
@@ -2047,7 +2147,7 @@ export default function App(){
     var total=cats.flight+cats.stay+cats.food+cats.entertainment+cats.shopping+cats.transport+cats.other;
     return {flight:cats.flight,stay:cats.stay,food:cats.food,entertainment:cats.entertainment,shopping:cats.shopping,transport:cats.transport,other:cats.other,total:total,
       flightPerPerson:flightPerPerson,stayPerPerson:stayPerPerson,foodPerPerson:foodPerPerson,entertainmentPerPerson:entertainmentPerPerson,transportPerPerson:transportPerPerson,otherPerPerson:otherPerPerson,totalPerPerson:totalPerPerson,
-      transportBreakdown:transportBreakdown,items:items,
+      transportBreakdown:transportBreakdown,items:items,byCity:byCity,
       hasUnconverted:hasUnconverted,perPersonCount:namedCount};
   }
   // ── 記帳分帳 ──
@@ -2163,8 +2263,8 @@ export default function App(){
               return {date:date,tempMin:fc.daily.temperature_2m_min[i],tempMax:fc.daily.temperature_2m_max[i],desc:weatherCodeToDesc(fc.daily.weathercode[i]),rainChance:null};
             });
             setWeatherLoading(false);
-            setWeatherData({place:place.name,days:days});
-            if(!destinationCity&&place.name)setDestinationCity(place.name);
+            setWeatherData({place:place.name,key:query,days:days});
+            if(!destinationCity&&place.name&&!cities.length)setDestinationCity(place.name);
           });
       })
       .catch(function(err){setWeatherLoading(false);showAlertMsg("查詢天氣失敗：\n"+(err&&err.message?err.message:err));});
@@ -2436,8 +2536,10 @@ export default function App(){
                 React.createElement("button",{onClick:function(){setFriendDeleteConfirm(f);},style:{fontSize:10,background:"none",border:"none",color:"rgba(255,100,100,.8)",cursor:"pointer",flexShrink:0}},"🗑"));
             })):null):null):null,
 
-      showToolsMenu?React.createElement("div",{style:{background:"rgba(255,255,255,.1)",borderRadius:13,padding:"10px",marginTop:10,border:"1px solid rgba(255,255,255,.15)",display:"grid",gridTemplateColumns:"1fr 1fr 1fr 1fr",gap:6}},
+      showToolsMenu?React.createElement("div",{style:{background:"rgba(255,255,255,.1)",borderRadius:13,padding:"10px",marginTop:10,border:"1px solid rgba(255,255,255,.15)",display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:6}},
         [
+          {icon:"pin",label:"城市",onClick:function(){setShowCities(true);setShowToolsMenu(false);}},
+          {icon:"plane",label:"路線總覽",onClick:function(){setShowRoute(true);setShowToolsMenu(false);}},
           {icon:"bag",label:"願望清單",onClick:function(){setShowWishlist(true);setShowToolsMenu(false);}},
           {icon:"backpack",label:"行李清單",onClick:function(){setShowPacking(true);setShowToolsMenu(false);}},
           {icon:"doc",label:"文件",onClick:function(){setShowDocuments(true);setShowToolsMenu(false);}},
@@ -2466,6 +2568,15 @@ export default function App(){
             React.createElement("button",{onClick:function(){toggleWishlistBought(w.id);},style:{width:20,height:20,borderRadius:5,border:"1.5px solid #C8A94A",background:C.white,cursor:"pointer",flexShrink:0}},""),
             React.createElement("span",{onClick:function(){setWishlistEdit(w);},style:{fontSize:12,color:"#7A5A1A",cursor:"pointer",flex:1}},w.name+(w.whereToBuy?"（"+w.whereToBuy+"）":"")+(w.qty>1?" x"+w.qty:"")));
           })):null,
+        !isUnassignedTab?transfersOfDay(activeDay).map(function(t){
+          return React.createElement("div",{key:t.id,onClick:function(){setEditTransfer(Object.assign({},t));},style:{background:"#EEF5F4",border:"1.5px solid "+C.teal,borderRadius:14,padding:"10px 12px",marginBottom:10,cursor:"pointer",display:"flex",alignItems:"center",gap:10}},
+            React.createElement("span",{style:{fontSize:24,flexShrink:0}},transferModeIcon(t.mode)),
+            React.createElement("div",{style:{flex:1,minWidth:0}},
+              React.createElement("div",{style:{fontSize:13,fontWeight:700,color:C.navy}},cityNameById(t.fromCityId)+" → "+cityNameById(t.toCityId)),
+              React.createElement("div",{style:{fontSize:11,color:C.mid,marginTop:2,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}},(t.mode||"")+(transferSummary(t)?" · "+transferSummary(t):"")+(t.bookingRef?" · 訂位 "+t.bookingRef:""))),
+            t.image?React.createElement("span",{style:{fontSize:16}},"🎫"):null,
+            React.createElement("span",{style:{color:C.mid,fontSize:16}},"›"));
+        }):null,
         allDayLocs.length===0?React.createElement("div",{style:{textAlign:"center",padding:"3rem 0"}},
           React.createElement("div",{style:{fontSize:36,marginBottom:8}},isUnassignedTab?"📦":"🗺️"),
           React.createElement("div",{style:{fontSize:14,fontWeight:600,color:C.teal}},isUnassignedTab?(unassignedCatFilter?"這個分類沒有未分配的地點":"沒有未分配的地點"):"目前沒有地點"),
@@ -2488,11 +2599,12 @@ export default function App(){
         React.createElement("div",{style:{position:"absolute",top:8,right:8,zIndex:30,display:"flex",alignItems:"flex-start",gap:6}},
           !isUnassignedTab?(function(){
             var dayDate=getDayDateStr(activeDay);
-            var dayWeather=(weatherData&&dayDate)?weatherData.days.find(function(dd){return dd.date===dayDate;}):null;
+            var dayCityQ=cityQueryForDay(activeDay);var weatherMatches=weatherData&&(!dayCityQ||weatherData.key===dayCityQ);
+            var dayWeather=(weatherMatches&&dayDate)?weatherData.days.find(function(dd){return dd.date===dayDate;}):null;
             return React.createElement("div",{style:{position:"relative"}},
               React.createElement("button",{onClick:function(){
                 if(weatherLoading)return;
-                if(!weatherData){var g=guessDestinationQuery();if(g)fetchWeather(g);else showAlertMsg("找不到目的地資訊，請先在行程裡新增幾個地點，或到地點編輯裡填城市欄位");}
+                if(!weatherMatches){var g=dayCityQ||guessDestinationQuery();if(g)fetchWeather(g);else showAlertMsg("找不到目的地資訊，請先在行程裡新增幾個地點，或到地點編輯裡填城市欄位");}
                 else setWeatherWidgetOpen(function(s){return !s;});
               },style:{background:"rgba(255,255,255,.95)",border:"1.5px solid "+C.border,borderRadius:12,padding:"6px 10px",display:"flex",alignItems:"center",gap:5,cursor:"pointer",boxShadow:"0 1px 6px rgba(0,0,0,.15)",minHeight:32}},
                 weatherLoading?React.createElement("span",{style:{fontSize:11,color:C.mid}},"查詢中…"):
@@ -2500,7 +2612,7 @@ export default function App(){
                   React.createElement("span",{style:{fontSize:18}},weatherDescToEmoji(dayWeather.desc)),
                   React.createElement("span",{style:{fontSize:12,fontWeight:700,color:C.navy}},(dayWeather.tempMin!=null?Math.round(dayWeather.tempMin):"—")+"°~"+(dayWeather.tempMax!=null?Math.round(dayWeather.tempMax):"—")+"°")):
                 React.createElement("span",{style:{fontSize:11,color:C.mid}},weatherData?"🌤️ 查無此天":"🌤️ 查天氣"))),
-              weatherWidgetOpen&&weatherData?React.createElement("div",{style:{position:"absolute",top:40,right:0,background:C.white,borderRadius:12,padding:10,width:190,boxShadow:"0 4px 16px rgba(0,0,0,.2)",maxHeight:240,overflowY:"auto"}},
+              weatherWidgetOpen&&weatherMatches?React.createElement("div",{style:{position:"absolute",top:40,right:0,background:C.white,borderRadius:12,padding:10,width:190,boxShadow:"0 4px 16px rgba(0,0,0,.2)",maxHeight:240,overflowY:"auto"}},
                 React.createElement("div",{style:{fontSize:11,fontWeight:700,color:C.navy,marginBottom:6}},weatherData.place+"（AI 搜尋，僅供參考）"),
                 weatherData.days.map(function(day){var isThisDay=day.date===dayDate;return React.createElement("div",{key:day.date,style:{display:"flex",alignItems:"center",gap:6,padding:"3px 4px",borderRadius:6,background:isThisDay?C.skyblue+"55":"none",fontSize:11}},
                   React.createElement("span",{style:{color:C.mid,width:40,flexShrink:0}},day.date.slice(5)),
@@ -2523,6 +2635,7 @@ export default function App(){
           unassignedCount>0?React.createElement("span",{style:{fontSize:8,background:activeDay===UNASSIGNED_TAB?C.white+"44":C.skyblue,color:activeDay===UNASSIGNED_TAB?C.white:C.teal,borderRadius:6,padding:"0 4px",fontWeight:600}},unassignedCount):null),
         days.map(function(d){var act=d===activeDay,cnt=dayLocs(d).length,isDropTarget=dropTargetDay===d,isTabSrc=draggingTabDay===d;var lbl=getDayLabel(d),isObj=typeof lbl==="object";return React.createElement("button",{key:d,onClick:function(){setActiveDay(d);},"data-day-tab":d,onPointerDown:function(e){onTabPointerDown(e,d);},onPointerMove:onTabPointerMove,onPointerUp:onTabPointerUp,onPointerCancel:onTabPointerUp,style:{flexShrink:0,minWidth:isObj?64:46,padding:"5px 6px",borderRadius:9,border:isDropTarget?"2px solid "+C.teal:"2px solid transparent",background:isDropTarget?"#D8F0E8":(act?C.teal:(isTabSrc?"rgba(127,165,164,.2)":"transparent")),color:isDropTarget?C.navy:(act?C.white:C.mid),cursor:"pointer",display:"flex",flexDirection:"column",alignItems:"center",gap:1,userSelect:"none",opacity:isTabSrc?.5:1,touchAction:"pan-x"}},
             isObj?[React.createElement("span",{key:"a",style:{fontSize:10,fontWeight:act||isDropTarget?700:500,whiteSpace:"nowrap"}},lbl.line1),React.createElement("span",{key:"b",style:{fontSize:8,opacity:.85,whiteSpace:"nowrap"}},lbl.line2)]:React.createElement("span",{style:{fontSize:11,fontWeight:act||isDropTarget?700:500,whiteSpace:"nowrap"}},lbl),
+            cityOfDay(d)?React.createElement("span",{style:{fontSize:8,opacity:.9,whiteSpace:"nowrap",maxWidth:62,overflow:"hidden",textOverflow:"ellipsis"}},"📍"+cityOfDay(d).name):null,
             cnt>0?React.createElement("span",{style:{fontSize:8,background:act?C.white+"44":C.skyblue,color:act?C.white:C.teal,borderRadius:6,padding:"0 4px",fontWeight:600}},cnt):null);}),
         React.createElement("button",{onClick:function(){setTotalDays(function(n){return n+1;});},style:{flexShrink:0,width:32,padding:"5px 4px",borderRadius:9,border:"2px dashed "+C.skyblue,background:"transparent",color:C.teal,cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center",fontSize:18,fontWeight:300}},"+"),
         totalDays>1?React.createElement("button",{onClick:function(){setTotalDays(function(n){var next=n-1;if(activeDay>next)setActiveDay(1);return next;});},style:{flexShrink:0,width:32,padding:"5px 4px",borderRadius:9,border:"2px dashed "+C.skyblue,background:"transparent",color:C.teal,cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center",fontSize:18,fontWeight:300}},"−"):null),
@@ -2538,7 +2651,7 @@ export default function App(){
     dayPick?React.createElement(DayPicker,{loc:dayPick,totalDays:totalDays,onAssign:assignDay,onAddDay:function(){setTotalDays(function(n){return n+1;});},onClose:function(){setDayPick(null);},getDayLabel:getDayLabel}):null,
     flightEditDir?React.createElement(FlightEditModal,{isOut:flightEditDir==="outbound",initialData:flights[flightEditDir]||{},onSave:function(d){var dir=flightEditDir;setFlights(function(f){var n=Object.assign({},f);n[dir]=Object.assign({},d);return n;});setFlightEditDir(null);},onClose:function(){setFlightEditDir(null);},onOpenLedger:function(){setFlightEditDir(null);setExpenseTab("expenses");setShowExchange(true);}}):null,
     wishlistEdit?React.createElement(WishlistItemModal,{item:wishlistEdit,onSave:saveWishlistItem,onDelete:deleteWishlistItem,onClose:function(){setWishlistEdit(null);}}):null,
-    expenseEdit?React.createElement(ExpenseModal,{item:expenseEdit,friends:friends,locs:locs,onSave:saveExpense,onDelete:deleteExpense,onClose:function(){setExpenseEdit(null);}}):null,
+    expenseEdit?React.createElement(ExpenseModal,{item:expenseEdit,friends:friends,locs:locs,cities:cities,onSave:saveExpense,onDelete:deleteExpense,onClose:function(){setExpenseEdit(null);}}):null,
     settlementModalOpen?(function(){
       var result=computeBalances();
       var settlements=computeSettlements(result.balances);
@@ -2708,10 +2821,14 @@ export default function App(){
             {key:"transport",icon:"🚌",label:"交通費／人",perVal:b.transportPerPerson,totalVal:b.transport},
             {key:"other",icon:"🎯",label:"其他／人",perVal:b.otherPerPerson,totalVal:b.other}
           ];
+          var rowsShown=(budgetView==="city"&&cities.length>0)?[]:rows;
           return React.createElement("div",{style:{flex:1,overflowY:"auto",padding:"14px"}},
             b.hasUnconverted?React.createElement("div",{style:{fontSize:11,color:"#C07A3A",background:"#FFF3E0",borderRadius:8,padding:"8px 10px",marginBottom:10}},"⚠️ 有些花費的幣別還沒有即時匯率資料，總計可能不完整，請到「換算計算機」分頁先查詢一次匯率"):null,
             React.createElement("div",{style:{fontSize:11,color:C.mid,marginBottom:10}},"以下金額都已經換算成台幣，並依目前 "+b.perPersonCount+" 位旅伴平均分攤"),
-            rows.map(function(r){
+            cities.length>0?React.createElement("div",{style:{display:"flex",gap:6,marginBottom:10}},
+              [["all","全部"],["city","按城市"]].map(function(o){var on=budgetView===o[0];return React.createElement("button",{key:o[0],onClick:function(){setBudgetView(o[0]);},style:{flex:1,padding:"9px",minHeight:38,borderRadius:10,border:"1.5px solid "+(on?C.teal:C.border),background:on?C.teal:C.white,color:on?C.white:C.mid,fontSize:13,fontWeight:on?700:500,cursor:"pointer"}},o[1]);})):null,
+            budgetView==="city"&&cities.length>0?renderCityBudget(b):null,
+            rowsShown.map(function(r){
               var catItems=b.items[r.key]||[];
               var isOpen=expandedBudgetCat===r.key;
               return React.createElement("div",{key:r.key,style:{background:C.white,borderRadius:10,padding:"10px 12px",marginBottom:6}},
@@ -2841,6 +2958,115 @@ export default function App(){
 
 
 
+    showRoute ? React.createElement("div", {style:{position:"fixed",inset:0,background:"rgba(78,85,92,.6)",zIndex:9000,display:"flex",alignItems:"center",justifyContent:"center",padding:16}, onClick:function(e){if(e.target===e.currentTarget)setShowRoute(false);}},
+      (function(){
+        var sc=sortedCities();
+        var countries=[];sc.forEach(function(c){var k=(c.country||"").trim();if(k&&countries.indexOf(k)<0)countries.push(k);});
+        return React.createElement("div", {style:{background:C.white,borderRadius:18,padding:16,width:"100%",maxWidth:480,maxHeight:"88vh",display:"flex",flexDirection:"column"}},
+          React.createElement("div", {style:{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:4}},
+            React.createElement("span", {style:{fontSize:15,fontWeight:700,color:C.navy}}, "🧭 路線總覽"),
+            React.createElement("button", {onClick:function(){setShowRoute(false);}, style:{background:"none",border:"none",fontSize:24,cursor:"pointer",color:C.mid,minWidth:36,minHeight:36}}, "×")),
+          sc.length?React.createElement("div", {style:{fontSize:11,color:C.mid,marginBottom:10}}, sc.length+" 個城市"+(countries.length?" · "+countries.length+" 國":"")+" · 共 "+totalDays+" 天"):null,
+          React.createElement("div", {style:{flex:1,overflowY:"auto",minHeight:0}},
+            sc.length===0?React.createElement("div", {style:{textAlign:"center",color:C.mid,fontSize:12,padding:"24px 0",lineHeight:1.8}}, "還沒有城市段。到 ⋯ →「城市」新增後，這裡會顯示整趟旅行的路線。"):null,
+            sc.map(function(c,ci){
+              var nights=Math.max(0,Number(c.endDay)-Number(c.startDay));
+              var spotCount=locs.filter(function(l){var d=Number(l.day);return l.status!=="skipped"&&d>=Number(c.startDay)&&d<=Number(c.endDay);}).length;
+              var next=sc[ci+1];
+              var tt=next?findTransfer(c.id,next.id):null;
+              return React.createElement(React.Fragment,{key:c.id},
+                React.createElement("div",{style:{border:"1.5px solid "+C.border,borderRadius:14,padding:"10px 12px",background:C.light}},
+                  React.createElement("div",{style:{display:"flex",alignItems:"center",gap:8}},
+                    React.createElement("span",{style:{fontSize:18}},"📍"),
+                    React.createElement("div",{style:{flex:1,minWidth:0}},
+                      React.createElement("div",{style:{fontSize:14,fontWeight:700,color:C.navy}},(c.name||"（未命名）")+(c.country?" · "+c.country:"")),
+                      React.createElement("div",{style:{fontSize:11,color:C.mid,marginTop:2}},dayRangeLabel(c)+" · "+nights+" 晚"+(spotCount?" · "+spotCount+" 個地點":""))),
+                    React.createElement("span",{style:{fontSize:11,color:C.teal,fontWeight:700}},c.currency||"")),
+                  c.lodging?React.createElement("div",{style:{fontSize:11,color:C.mid,marginTop:5}},"🏨 "+c.lodging):null),
+                next?React.createElement("div",{onClick:function(){openTransfer(c,next);},style:{margin:"6px 0 6px 14px",paddingLeft:12,borderLeft:"3px solid "+(tt?C.teal:C.border),cursor:"pointer",minHeight:40,display:"flex",flexDirection:"column",justifyContent:"center"}},
+                  tt?React.createElement(React.Fragment,null,
+                    React.createElement("div",{style:{fontSize:12,fontWeight:700,color:C.navy}},transferModeIcon(tt.mode)+" "+(tt.mode||"")+(tt.day?" · 第"+tt.day+"天":"")),
+                    React.createElement("div",{style:{fontSize:11,color:C.mid}},[transferSummary(tt),tt.bookingRef?"訂位 "+tt.bookingRef:"",tt.seat?"座位 "+tt.seat:""].filter(Boolean).join(" · ")||"點此補充時間／訂位資料")):
+                  React.createElement("div",{style:{fontSize:11,color:"#B26A00"}},"⚠️ 還沒安排 "+(c.name||"?")+" → "+(next.name||"?")+" 的交通，點此新增")):null);
+            })));
+      })()) : null,
+    editTransfer ? React.createElement("div", {style:{position:"fixed",inset:0,background:"rgba(78,85,92,.6)",zIndex:9100,display:"flex",alignItems:"center",justifyContent:"center",padding:16}, onClick:function(e){if(e.target===e.currentTarget)setEditTransfer(null);}},
+      (function(){
+        var t=editTransfer;
+        function up(p){setEditTransfer(Object.assign({},editTransfer,p));}
+        var inp={width:"100%",padding:"9px 10px",border:"1.5px solid "+C.border,borderRadius:10,fontSize:13,boxSizing:"border-box",background:C.light,color:C.navy,outline:"none",minHeight:38};
+        var lbl={fontSize:11,color:C.mid,fontWeight:600,marginBottom:3};
+        return React.createElement("div", {style:{background:C.white,borderRadius:18,padding:16,width:"100%",maxWidth:480,maxHeight:"90vh",display:"flex",flexDirection:"column"}},
+          React.createElement("div", {style:{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:8}},
+            React.createElement("span", {style:{fontSize:15,fontWeight:700,color:C.navy}}, transferModeIcon(t.mode)+" "+cityNameById(t.fromCityId)+" → "+cityNameById(t.toCityId)),
+            React.createElement("button", {onClick:function(){setEditTransfer(null);}, style:{background:"none",border:"none",fontSize:24,cursor:"pointer",color:C.mid,minWidth:36,minHeight:36}}, "×")),
+          React.createElement("div", {style:{flex:1,overflowY:"auto",minHeight:0,display:"flex",flexDirection:"column",gap:10}},
+            React.createElement("div",null,React.createElement("div",{style:lbl},"交通方式"),
+              React.createElement("div",{style:{display:"flex",flexWrap:"wrap",gap:6}},TRANSFER_MODES.map(function(m){var on=t.mode===m.k;return React.createElement("button",{key:m.k,onClick:function(){up({mode:m.k});},style:{padding:"8px 12px",minHeight:38,borderRadius:18,border:"1.5px solid "+(on?C.teal:C.border),background:on?C.skyblue:C.light,color:on?C.navy:C.mid,fontSize:12,fontWeight:on?700:500,cursor:"pointer"}},m.i+" "+m.k);}))),
+            React.createElement("div",null,React.createElement("div",{style:lbl},"移動日（會顯示在那一天的行程最上方）"),
+              React.createElement("select",{value:String(t.day),onChange:function(e){up({day:Number(e.target.value)});},style:inp},days.map(function(d){return React.createElement("option",{key:d,value:String(d)},dayOptLabel(d));}))),
+            React.createElement("div",{style:{display:"flex",gap:8}},
+              React.createElement("div",{style:{flex:1}},React.createElement("div",{style:lbl},"出發時間"),React.createElement("input",{type:"time",value:t.depTime||"",onChange:function(e){up({depTime:e.target.value});},style:inp})),
+              React.createElement("div",{style:{flex:1}},React.createElement("div",{style:lbl},"抵達時間"),React.createElement("input",{type:"time",value:t.arrTime||"",onChange:function(e){up({arrTime:e.target.value});},style:inp}))),
+            React.createElement("div",{style:{display:"flex",gap:8}},
+              React.createElement("div",{style:{flex:1}},React.createElement("div",{style:lbl},"出發站／機場"),React.createElement("input",{value:t.depStation||"",placeholder:"例：Paris Gare de Lyon",onChange:function(e){up({depStation:e.target.value});},style:inp})),
+              React.createElement("div",{style:{flex:1}},React.createElement("div",{style:lbl},"抵達站／機場"),React.createElement("input",{value:t.arrStation||"",placeholder:"例：Luzern",onChange:function(e){up({arrStation:e.target.value});},style:inp}))),
+            React.createElement("div",{style:{display:"flex",gap:8}},
+              React.createElement("div",{style:{flex:1}},React.createElement("div",{style:lbl},"訂位代號"),React.createElement("input",{value:t.bookingRef||"",onChange:function(e){up({bookingRef:e.target.value});},style:inp})),
+              React.createElement("div",{style:{flex:1}},React.createElement("div",{style:lbl},"座位／車廂"),React.createElement("input",{value:t.seat||"",onChange:function(e){up({seat:e.target.value});},style:inp}))),
+            React.createElement("div",null,React.createElement("div",{style:lbl},"預估花費（算在出發城市，並進預估旅費的交通）"),
+              React.createElement("div",{style:{display:"flex",gap:6}},
+                React.createElement("input",{type:"number",inputMode:"decimal",value:t.estCost,placeholder:"金額",onChange:function(e){up({estCost:e.target.value});},style:Object.assign({},inp,{flex:1})}),
+                React.createElement("select",{value:t.estCurrency||"EUR",onChange:function(e){up({estCurrency:e.target.value});},style:Object.assign({},inp,{width:84,flexShrink:0})},CURRENCIES.map(function(cu){return React.createElement("option",{key:cu,value:cu},cu);})),
+                React.createElement("select",{value:t.costUnit||"perPerson",onChange:function(e){up({costUnit:e.target.value});},style:Object.assign({},inp,{width:92,flexShrink:0})},React.createElement("option",{value:"perPerson"},"每人"),React.createElement("option",{value:"total"},"全部")))),
+            React.createElement("div",null,React.createElement("div",{style:lbl},"訂票連結（選填）"),React.createElement("input",{value:t.url||"",placeholder:"https://",onChange:function(e){up({url:e.target.value});},style:inp})),
+            React.createElement("div",null,React.createElement("div",{style:lbl},"車票／訂位截圖"),
+              t.image?React.createElement("div",{style:{display:"flex",gap:8,alignItems:"center"}},
+                React.createElement("img",{src:t.image,alt:"",onClick:function(){setDocImageView(t.image);},style:{width:80,height:80,objectFit:"cover",borderRadius:10,border:"1.5px solid "+C.border,cursor:"pointer"}}),
+                React.createElement("button",{onClick:function(){up({image:""});},style:{padding:"8px 12px",minHeight:38,borderRadius:10,border:"1.5px solid "+C.border,background:C.white,color:C.mid,cursor:"pointer",fontSize:12}},"移除")):
+              React.createElement("button",{onClick:function(){if(transferImgRef.current)transferImgRef.current.click();},style:{width:"100%",padding:"10px",minHeight:42,borderRadius:10,border:"1.5px dashed "+C.border,background:C.light,color:C.mid,cursor:"pointer",fontSize:12}},"📷 上傳圖片"),
+              React.createElement("input",{ref:transferImgRef,type:"file",accept:"image/*",style:{display:"none"},onChange:function(e){var f=e.target.files&&e.target.files[0];if(f)compressImage(f,1000,.75).then(function(b){setEditTransfer(function(cur){return cur?Object.assign({},cur,{image:b}):cur;});});e.target.value="";}})),
+            React.createElement("div",null,React.createElement("div",{style:lbl},"備註"),React.createElement("textarea",{value:t.notes||"",onChange:function(e){up({notes:e.target.value});},style:Object.assign({},inp,{height:60,resize:"none"})}))),
+          React.createElement("div", {style:{display:"flex",gap:8,marginTop:12}},
+            t._isNew?null:React.createElement("button",{onClick:function(){deleteTransfer(t.id);},style:{flex:1,padding:"11px",minHeight:44,borderRadius:12,border:"1.5px solid "+C.border,background:C.white,color:"#B05050",cursor:"pointer",fontSize:13}},"刪除"),
+            React.createElement("button",{onClick:function(){saveTransfer(t);},style:{flex:2,padding:"11px",minHeight:44,borderRadius:12,border:"none",background:C.teal,color:C.white,cursor:"pointer",fontSize:14,fontWeight:700}},"儲存")));
+      })()) : null,
+    showCities ? React.createElement("div", {style:{position:"fixed",inset:0,background:"rgba(78,85,92,.6)",zIndex:9000,display:"flex",alignItems:"center",justifyContent:"center",padding:16}, onClick:function(e){if(e.target===e.currentTarget)setShowCities(false);}},
+      React.createElement("div", {style:{background:C.white,borderRadius:18,padding:16,width:"100%",maxWidth:480,maxHeight:"88vh",display:"flex",flexDirection:"column"}},
+        React.createElement("div", {style:{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:6}},
+          React.createElement("span", {style:{fontSize:15,fontWeight:700,color:C.navy}}, "📍 城市段"),
+          React.createElement("button", {onClick:function(){setShowCities(false);}, style:{background:"none",border:"none",fontSize:24,cursor:"pointer",color:C.mid,minWidth:36,minHeight:36}}, "×")),
+        React.createElement("div", {style:{fontSize:11,color:C.mid,lineHeight:1.6,marginBottom:8}}, "多城市旅行時，設定每個城市從第幾天到第幾天。天氣查詢會跟著當天所在城市，天數頁籤也會顯示城市名。"),
+        (function(){
+          var miss=uncoveredDays();
+          return cities.length>0&&miss.length>0?React.createElement("div", {style:{fontSize:11,color:"#B26A00",background:"#FFF4E0",borderRadius:8,padding:"6px 8px",marginBottom:8}}, "尚未安排城市的天數：第 "+miss.join("、")+" 天"):null;
+        })(),
+        React.createElement("div", {style:{flex:1,overflowY:"auto",display:"flex",flexDirection:"column",gap:10,minHeight:0}},
+          cities.length===0?React.createElement("div", {style:{textAlign:"center",color:C.mid,fontSize:12,padding:"18px 0"}}, "還沒有城市段。點下方「＋新增城市」開始。"):null,
+          cities.map(function(c,ci){
+            var overlap=cityOverlaps(c);
+            var inp={width:"100%",padding:"9px 10px",border:"1.5px solid "+C.border,borderRadius:10,fontSize:13,boxSizing:"border-box",background:C.light,color:C.navy,outline:"none",minHeight:38};
+            return React.createElement("div", {key:c.id,style:{border:"1.5px solid "+(overlap?"#E0A04A":C.border),borderRadius:14,padding:10,background:C.white}},
+              React.createElement("div", {style:{display:"flex",gap:6,alignItems:"center",marginBottom:6}},
+                React.createElement("span", {style:{fontSize:12,fontWeight:700,color:C.teal,flexShrink:0}}, "城市 "+(ci+1)),
+                React.createElement("input", {value:c.name||"",placeholder:"城市名（例：巴黎）",onChange:function(e){updCity(c.id,{name:e.target.value});},style:Object.assign({},inp,{flex:1})}),
+                React.createElement("button", {onClick:function(){delCity(c.id);},style:{background:"none",border:"none",cursor:"pointer",minWidth:36,minHeight:36,display:"flex",alignItems:"center",justifyContent:"center"}},React.createElement("span",{dangerouslySetInnerHTML:{__html:navIcon("trash",C.mid,16)}}))),
+              React.createElement("div", {style:{display:"flex",gap:6,marginBottom:6}},
+                React.createElement("input", {value:c.country||"",placeholder:"國家（例：法國）",onChange:function(e){updCity(c.id,{country:e.target.value});},style:Object.assign({},inp,{flex:1})}),
+                React.createElement("select", {value:c.currency||"EUR",onChange:function(e){updCity(c.id,{currency:e.target.value});},style:Object.assign({},inp,{width:92,flexShrink:0})},
+                  CURRENCIES.map(function(cu){return React.createElement("option",{key:cu,value:cu},cu);}))),
+              React.createElement("div", {style:{display:"flex",gap:6,alignItems:"center",marginBottom:6}},
+                React.createElement("select", {value:String(c.startDay),onChange:function(e){var v=Number(e.target.value);updCity(c.id,{startDay:v,endDay:Math.max(v,Number(c.endDay))});},style:Object.assign({},inp,{flex:1})},
+                  days.map(function(d){return React.createElement("option",{key:d,value:String(d)},dayOptLabel(d));})),
+                React.createElement("span", {style:{color:C.mid,fontSize:12}}, "～"),
+                React.createElement("select", {value:String(c.endDay),onChange:function(e){var v=Number(e.target.value);updCity(c.id,{endDay:v,startDay:Math.min(v,Number(c.startDay))});},style:Object.assign({},inp,{flex:1})},
+                  days.map(function(d){return React.createElement("option",{key:d,value:String(d)},dayOptLabel(d));}))),
+              React.createElement("input", {value:c.lodging||"",placeholder:"住宿（選填，例：Hotel XXX）",onChange:function(e){updCity(c.id,{lodging:e.target.value});},style:inp}),
+              React.createElement("div", {style:{fontSize:10,color:overlap?"#B26A00":C.mid,marginTop:5}}, overlap?"⚠️ 與其他城市的天數重疊，同一天只會顯示第一個城市":("共 "+(Number(c.endDay)-Number(c.startDay)+1)+" 天 · "+Math.max(0,Number(c.endDay)-Number(c.startDay))+" 晚"),
+              ci<cities.length-1?React.createElement("button",{onClick:function(){openTransfer(c,cities[ci+1]);},style:{width:"100%",marginTop:8,padding:"9px 10px",minHeight:40,borderRadius:10,border:"1.5px dashed "+C.teal,background:"#EEF5F4",color:C.navy,cursor:"pointer",fontSize:12,fontWeight:600,textAlign:"left"}},
+                (function(){var tt=findTransfer(c.id,cities[ci+1].id);return tt?(transferModeIcon(tt.mode)+" "+(c.name||"?")+" → "+(cities[ci+1].name||"?")+(transferSummary(tt)?"　"+transferSummary(tt):"")):("＋ 新增 "+(c.name||"?")+" → "+(cities[ci+1].name||"?")+" 的交通");})()):null));
+          })),
+        React.createElement("button", {onClick:addCity,style:{marginTop:10,padding:"11px",borderRadius:12,border:"none",background:C.teal,color:C.white,cursor:"pointer",fontSize:14,fontWeight:700,minHeight:44}}, "＋ 新增城市"))) : null,
     showImportGmap ? React.createElement("div", {style:{position:"fixed",inset:0,background:"rgba(78,85,92,.6)",zIndex:9000,display:"flex",alignItems:"center",justifyContent:"center",padding:20}, onClick:function(e){if(e.target===e.currentTarget){setShowImportGmap(false);setGmapImportText("");setGmapImportResult(null);}}},
       React.createElement("div", {style:{background:C.white,borderRadius:18,padding:20,width:"100%",maxWidth:480}},
         React.createElement("div", {style:{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:8}},

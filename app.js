@@ -498,7 +498,7 @@ function SwipeToDeleteRow(props){
 var PACK_SUBCATS=["盥洗","衣物","保健","電器","其他"];
 var FLOOR_OPTIONS=(function(){var arr=[];for(var i=6;i>=1;i--)arr.push("B"+i);for(var j=1;j<=99;j++)arr.push(j+"F");return arr;})();
 var EXPENSE_CATS=[{key:"flight",label:"機票",icon:"✈️"},{key:"stay",label:"住宿",icon:"🏨"},{key:"food",label:"餐食",icon:"🍜"},{key:"entertainment",label:"娛樂",icon:"🎢"},{key:"shopping",label:"購物",icon:"🛍️"},{key:"transport",label:"交通",icon:"🚌"},{key:"other",label:"其他",icon:"🎯"}];
-var TRANSPORT_SUBCATS=["計程車","地鐵/公車","包車","城市間移動","其他"];
+var TRANSPORT_SUBCATS=["計程車","地鐵/公車","包車","城市間移動","Pass/儲值","其他"];
 var TRANSFER_MODES=[{k:"高鐵/火車",i:"🚄"},{k:"飛機",i:"✈️"},{k:"巴士",i:"🚌"},{k:"租車/自駕",i:"🚗"},{k:"渡輪",i:"⛴️"},{k:"其他",i:"🧳"}];
 function transferModeIcon(m){var f=TRANSFER_MODES.find(function(x){return x.k===m;});return f?f.i:"🧳";}
 
@@ -745,7 +745,7 @@ function ConnectorBlock(props){
           lg.transitLine?React.createElement("span",{style:{fontSize:9,fontWeight:700,color:C.white,background:lg.transitColor||"#888",borderRadius:4,padding:"1px 5px",flexShrink:0}},lg.transitLine):null,
           lg.transitDirection?React.createElement("span",{style:{fontSize:10,color:C.mid,overflowWrap:"break-word",wordBreak:"break-word",maxWidth:"100%"}},lg.transitDirection):null,
           lg.duration?React.createElement("span",{style:{fontSize:10,color:C.mid,flexShrink:0}},lg.duration+(lg.durationUnit||"分鐘")):null,
-          lg.estCost?React.createElement("span",{style:{fontSize:9,fontWeight:700,color:"#5A9A7A",background:"#EAF5EE",borderRadius:4,padding:"1px 5px",flexShrink:0}},"💰"+lg.estCost+(lg.estCurrency||"TWD")+(lg.costUnit==="perPerson"?"/人":"")):null,
+          lg.covered?React.createElement("span",{style:{fontSize:9,fontWeight:700,color:"#7A8794",background:"#EEF1F3",borderRadius:4,padding:"1px 5px",flexShrink:0}},"🎫已含Pass"):lg.estCost?React.createElement("span",{style:{fontSize:9,fontWeight:700,color:"#5A9A7A",background:"#EAF5EE",borderRadius:4,padding:"1px 5px",flexShrink:0}},"💰"+lg.estCost+(lg.estCurrency||"TWD")+(lg.costUnit==="perPerson"?"/人":"")):null,
           lg.transferTo?React.createElement("span",{style:{fontSize:9,color:C.teal,opacity:.8,overflowWrap:"break-word",wordBreak:"break-word",maxWidth:"100%"}},"→到"+lg.transferTo):null);}),
         conn.image?React.createElement("span",{onClick:function(e){e.stopPropagation();setImgView(true);},style:{fontSize:11,cursor:"pointer",flexShrink:0}},"📷"):null,
         conn.url?React.createElement("a",{href:conn.url,target:"_blank",rel:"noreferrer",onClick:function(e){e.stopPropagation();},style:{fontSize:11,flexShrink:0,textDecoration:"none"}},"🔗"):null,
@@ -784,6 +784,7 @@ function ConnectorBlock(props){
             React.createElement("div",{style:{display:"flex",gap:5}},
               React.createElement("button",{onClick:function(){updateLeg(li,{costUnit:"total"});},style:{flex:1,padding:"8px 4px",minHeight:32,borderRadius:6,border:"1.5px solid "+((lg.costUnit||"total")==="total"?C.teal:C.border),background:(lg.costUnit||"total")==="total"?C.white:"transparent",color:C.navy,cursor:"pointer",fontSize:9,fontWeight:(lg.costUnit||"total")==="total"?700:500}},"平分（總額）"),
               React.createElement("button",{onClick:function(){updateLeg(li,{costUnit:"perPerson"});},style:{flex:1,padding:"8px 4px",minHeight:32,borderRadius:6,border:"1.5px solid "+(lg.costUnit==="perPerson"?C.teal:C.border),background:lg.costUnit==="perPerson"?C.white:"transparent",color:C.navy,cursor:"pointer",fontSize:9,fontWeight:lg.costUnit==="perPerson"?700:500}},"每人")),
+            React.createElement("label",{style:{display:"flex",alignItems:"center",gap:6,fontSize:10,color:"#3A6A50",cursor:"pointer",minHeight:28}},React.createElement("input",{type:"checkbox",checked:!!lg.covered,onChange:function(e){updateLeg(li,{covered:e.target.checked});}}),"🎫 已含在 Pass／儲值卡，不另計（不進預算）"),
             onRecordExpense?React.createElement("button",{onClick:function(){onRecordExpense(conn,lg,li);},style:{padding:"8px 6px",minHeight:32,borderRadius:6,border:"1.5px solid #5A9A7A",background:C.white,color:"#3A6A50",cursor:"pointer",fontSize:10,fontWeight:600}},"記這一段的支出"):null)),
         li<legs.length-1?React.createElement("div",{style:{display:"flex",alignItems:"center",gap:6,padding:"6px 4px 6px 14px"}},
           React.createElement("span",{style:{fontSize:14,color:C.teal}},"⇢"),
@@ -2684,7 +2685,8 @@ export default function App(){
     var parts=[];
     if(t.trainNo)parts.push(t.trainNo);
     if(t.depTime||t.arrTime)parts.push((t.depTime||"--:--")+" → "+(t.arrTime||"--:--"));
-    if(t.estCost)parts.push(t.estCurrency+" "+t.estCost+(t.costUnit==="perPerson"?"/人":"（全部）"));
+    if(t.covered)parts.push("🎫已含Pass");
+    else if(t.estCost)parts.push(t.estCurrency+" "+t.estCost+(t.costUnit==="perPerson"?"/人":"（全部）"));
     return parts.join(" · ");
   }
 
@@ -2913,7 +2915,7 @@ export default function App(){
       }
       if(c.legs&&c.legs.length){
         c.legs.forEach(function(lg){
-          if(!lg.estCost)return;
+          if(!lg.estCost||lg.covered)return;
           var added=addCost("transport",parseFloat(lg.estCost),lg.estCurrency,lg.costUnit);
           if(added!=null){
             transportBreakdown[guessTransportSubCat(lg.transitMode,lg.transitLine)]+=added;
@@ -2930,7 +2932,7 @@ export default function App(){
     });
     // 城市間移動：費用算在「出發城市」，歸入交通的「城市間移動」子分類
     transfers.forEach(function(t){
-      if(!t.estCost||!transferAdjacent(t))return;
+      if(!t.estCost||t.covered||!transferAdjacent(t))return;
       var added=addCost("transport",parseFloat(t.estCost),t.estCurrency,t.costUnit);
       if(added!=null){
         transportBreakdown["城市間移動"]+=added;
@@ -3879,7 +3881,8 @@ export default function App(){
               React.createElement("div",{style:{display:"flex",gap:6}},
                 React.createElement("input",{type:"number",inputMode:"decimal",value:t.estCost,placeholder:"金額",onChange:function(e){up({estCost:e.target.value});},style:Object.assign({},inp,{flex:1})}),
                 React.createElement("select",{value:t.estCurrency||"EUR",onChange:function(e){up({estCurrency:e.target.value});},style:Object.assign({},inp,{width:84,flexShrink:0})},CURRENCIES.map(function(cu){return React.createElement("option",{key:cu,value:cu},cu);})),
-                React.createElement("select",{value:t.costUnit||"perPerson",onChange:function(e){up({costUnit:e.target.value});},style:Object.assign({},inp,{width:92,flexShrink:0})},React.createElement("option",{value:"perPerson"},"每人"),React.createElement("option",{value:"total"},"全部")))),
+                React.createElement("select",{value:t.costUnit||"perPerson",onChange:function(e){up({costUnit:e.target.value});},style:Object.assign({},inp,{width:92,flexShrink:0})},React.createElement("option",{value:"perPerson"},"每人"),React.createElement("option",{value:"total"},"全部"))),
+                React.createElement("label",{style:{display:"flex",alignItems:"center",gap:6,fontSize:11,color:C.navy,cursor:"pointer",marginTop:6,minHeight:30}},React.createElement("input",{type:"checkbox",checked:!!t.covered,onChange:function(e){up({covered:e.target.checked});}}),"🎫 已含在 Pass／儲值卡，不另計（不進預算）")),
             React.createElement("div",null,React.createElement("div",{style:lbl},"訂票連結（選填）"),React.createElement("input",{value:t.url||"",placeholder:"https://",onChange:function(e){up({url:e.target.value});},style:inp})),
             React.createElement("div",null,React.createElement("div",{style:lbl},"車票／訂位截圖"),
               t.image?React.createElement("div",{style:{display:"flex",gap:8,alignItems:"center"}},

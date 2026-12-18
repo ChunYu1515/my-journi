@@ -519,7 +519,7 @@ function DocNoteModal(props){
   var nS=useState(item.name||"");var name=nS[0];var setName=nS[1];
   var noteS=useState(item.note||"");var note=noteS[0];var setNote=noteS[1];
   return React.createElement("div",{style:{position:"fixed",inset:0,background:"rgba(78,85,92,.5)",zIndex:9600,display:"flex",alignItems:"flex-end",justifyContent:"center"},onClick:function(e){if(e.target===e.currentTarget)onClose();}},
-    React.createElement("div",{style:{background:C.light,width:"100%",maxWidth:480,borderRadius:"22px 22px 0 0",maxHeight:"85vh",overflowY:"auto",paddingBottom:"calc(24px + env(safe-area-inset-bottom, 0px))"}},
+    React.createElement("div",{style:{background:C.light,width:"100%",maxWidth:SHEETW(),borderRadius:"22px 22px 0 0",maxHeight:"85vh",overflowY:"auto",paddingBottom:"calc(24px + env(safe-area-inset-bottom, 0px))"}},
       React.createElement("div",{style:{background:C.white,padding:"14px 16px",borderRadius:"22px 22px 0 0",borderBottom:"1px solid "+C.border,position:"sticky",top:0,display:"flex",justifyContent:"space-between",alignItems:"center"}},
         React.createElement("span",{style:{fontSize:16,fontWeight:700,color:C.navy}},"📝 文字備註"),
         React.createElement("button",{onClick:onClose,style:{background:"none",border:"none",fontSize:22,cursor:"pointer",color:C.mid}},"×")),
@@ -572,7 +572,7 @@ function ExpenseModal(props){
   }
   var canSave=name.trim()&&payers.some(function(p){return p.friendId&&p.amount&&parseFloat(p.amount)>0;});
   return React.createElement("div",{style:{position:"fixed",inset:0,background:"rgba(78,85,92,.5)",zIndex:9600,display:"flex",alignItems:"flex-end",justifyContent:"center"},onClick:function(e){if(e.target===e.currentTarget)onClose();}},
-    React.createElement("div",{style:{background:C.light,width:"100%",maxWidth:480,borderRadius:"22px 22px 0 0",maxHeight:"90vh",overflowY:"auto",paddingBottom:"calc(32px + env(safe-area-inset-bottom, 0px))"}},
+    React.createElement("div",{style:{background:C.light,width:"100%",maxWidth:SHEETW(),borderRadius:"22px 22px 0 0",maxHeight:"90vh",overflowY:"auto",paddingBottom:"calc(32px + env(safe-area-inset-bottom, 0px))"}},
       React.createElement("div",{style:{background:C.white,padding:"14px 16px",borderRadius:"22px 22px 0 0",borderBottom:"1px solid "+C.border,position:"sticky",top:0,zIndex:10,display:"flex",justifyContent:"space-between",alignItems:"center"}},
         React.createElement("span",{style:{fontSize:16,fontWeight:700,color:C.navy}},item.id?"編輯支出":"新增支出"),
         React.createElement("button",{onClick:onClose,style:{background:"none",border:"none",fontSize:22,cursor:"pointer",color:C.mid}},"×")),
@@ -622,6 +622,26 @@ function ExpenseModal(props){
           item.id&&item.id!=="preset_flight"&&item.id!=="preset_stay"?React.createElement("button",{onClick:function(){onDelete(item.id);},style:{padding:"11px 14px",borderRadius:12,border:"1.5px solid #F5C6C6",color:"#C55",background:"#FFF5F5",cursor:"pointer",fontSize:13,fontWeight:600}},"🗑 刪除"):null,
           React.createElement("button",{onClick:doSave,disabled:!canSave,style:{flex:1,padding:"12px",borderRadius:12,background:canSave?C.teal:"#ccc",color:C.white,border:"none",cursor:canSave?"pointer":"default",fontSize:14,fontWeight:700}},"儲存")))));
 }
+// ── 裝置自適應寬度（手機 480／平板直向 ~760／平板橫向與桌機 ~900）；每次畫面重繪時讀取目前視窗寬度 ──
+function APPW(){var w=window.innerWidth||480;return w>=1024?900:(w>=700?760:480);}
+function SHEETW(){var w=window.innerWidth||480;return w>=700?620:480;}
+// ── 文字裡的網址自動變成可點的連結 ──
+function linkifyText(text){
+  var str=String(text==null?"":text);
+  var re=/((?:https?:\/\/|www\.)[A-Za-z0-9\-._~:\/?#\[\]@!$&'()*+,;=%]+)/g;
+  var out=[],last=0,m,k=0;
+  while((m=re.exec(str))){
+    var url=m[1],trail="";
+    var tm=/[.,;:!?)\]]+$/.exec(url);
+    if(tm){trail=tm[0];url=url.slice(0,url.length-trail.length);}
+    if(m.index>last)out.push(str.slice(last,m.index));
+    out.push(React.createElement("a",{key:"u"+(k++),href:/^https?:/i.test(url)?url:"https://"+url,target:"_blank",rel:"noreferrer noopener",onClick:function(e){e.stopPropagation();},style:{color:"#2B6CB0",textDecoration:"underline",wordBreak:"break-all"}},url));
+    if(trail)out.push(trail);
+    last=m.index+m[1].length;
+  }
+  if(last<str.length)out.push(str.slice(last));
+  return out.length?out:str;
+}
 function WishlistItemModal(props){
   var item=props.item||{},onSave=props.onSave,onDelete=props.onDelete,onClose=props.onClose;
   var nS=useState(item.name||"");var name=nS[0];var setName=nS[1];
@@ -631,12 +651,14 @@ function WishlistItemModal(props){
   var curS=useState(item.currency||"JPY");var currency=curS[0];var setCurrency=curS[1];
   var qtyS=useState(item.qty!=null?String(item.qty):"1");var qty=qtyS[0];var setQty=qtyS[1];
   var noteS=useState(item.notes||"");var notes=noteS[0];var setNotes=noteS[1];
+  var totalDaysP=props.totalDays||0,getDayLabelP=props.getDayLabel;
+  var dayS=useState(item.day||(props.defaultDay!=null?props.defaultDay:null));var pickDay=dayS[0];var setPickDay=dayS[1];
   function doSave(){
     if(!name.trim())return;
-    onSave(Object.assign({},item,{id:item.id||uid(),name:name.trim(),image:image,whereToBuy:whereToBuy.trim(),price:price?parseFloat(price):null,currency:currency,qty:qty?parseInt(qty,10):1,notes:notes.trim(),bought:!!item.bought,day:item.day||null}));
+    onSave(Object.assign({},item,{id:item.id||uid(),name:name.trim(),image:image,whereToBuy:whereToBuy.trim(),price:price?parseFloat(price):null,currency:currency,qty:qty?parseInt(qty,10):1,notes:notes.trim(),bought:!!item.bought,day:(pickDay&&pickDay!==UNASSIGNED_TAB)?pickDay:null}));
   }
   return React.createElement("div",{style:{position:"fixed",inset:0,background:"rgba(78,85,92,.5)",zIndex:9600,display:"flex",alignItems:"flex-end",justifyContent:"center"},onClick:function(e){if(e.target===e.currentTarget)onClose();}},
-    React.createElement("div",{style:{background:C.light,width:"100%",maxWidth:480,borderRadius:"22px 22px 0 0",maxHeight:"90vh",overflowY:"auto",paddingBottom:"calc(32px + env(safe-area-inset-bottom, 0px))"}},
+    React.createElement("div",{style:{background:C.light,width:"100%",maxWidth:SHEETW(),borderRadius:"22px 22px 0 0",maxHeight:"90vh",overflowY:"auto",paddingBottom:"calc(32px + env(safe-area-inset-bottom, 0px))"}},
       React.createElement("div",{style:{background:C.white,padding:"14px 16px",borderRadius:"22px 22px 0 0",borderBottom:"1px solid "+C.border,position:"sticky",top:0,zIndex:10,display:"flex",justifyContent:"space-between",alignItems:"center"}},
         React.createElement("span",{style:{fontSize:16,fontWeight:700,color:C.navy}},item.id?"編輯商品":"新增商品"),
         React.createElement("button",{onClick:onClose,style:{background:"none",border:"none",fontSize:22,cursor:"pointer",color:C.mid}},"×")),
@@ -651,6 +673,11 @@ function WishlistItemModal(props){
         React.createElement("div",{style:{background:C.white,borderRadius:14,padding:13,display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}},
           React.createElement("div",null,React.createElement("div",{style:{fontSize:12,color:C.mid,marginBottom:4,fontWeight:600}},"金額"),React.createElement("input",{type:"number",min:"0",value:price,onChange:function(e){setPrice(e.target.value);},placeholder:"1000",style:INP})),
           React.createElement("div",null,React.createElement("div",{style:{fontSize:12,color:C.mid,marginBottom:4,fontWeight:600}},"幣別"),React.createElement("select",{value:currency,onChange:function(e){setCurrency(e.target.value);},style:INP},CURRENCIES.map(function(c){return React.createElement("option",{key:c,value:c},c);})))),
+        totalDaysP>0?React.createElement("div",{style:{background:C.white,borderRadius:14,padding:13}},
+          React.createElement("div",{style:{fontSize:12,color:C.mid,marginBottom:6,fontWeight:600}},"預計哪一天買（選填）"),
+          React.createElement("div",{style:{display:"flex",flexWrap:"wrap",gap:6}},
+            React.createElement("button",{onClick:function(){setPickDay(null);},style:{padding:"7px 12px",minHeight:34,borderRadius:10,border:"1.5px solid "+(!pickDay?C.teal:C.border),background:!pickDay?C.skyblue:C.white,color:C.navy,fontSize:12,fontWeight:!pickDay?700:500,cursor:"pointer"}},"未分配"),
+            Array.from({length:totalDaysP},function(_,i){return i+1;}).map(function(d){var act=Number(pickDay)===d;var lb=getDayLabelP?getDayLabelP(d):"第"+d+"天";var txt=(typeof lb==="object"&&lb)?("第"+d+"天 "+(lb.line2||"")):("第"+d+"天");return React.createElement("button",{key:d,onClick:function(){setPickDay(d);},style:{padding:"7px 12px",minHeight:34,borderRadius:10,border:"1.5px solid "+(act?C.teal:C.border),background:act?C.skyblue:C.white,color:C.navy,fontSize:12,fontWeight:act?700:500,cursor:"pointer"}},txt);}))):null,
         React.createElement("div",{style:{background:C.white,borderRadius:14,padding:13}},
           React.createElement("div",{style:{fontSize:12,color:C.mid,marginBottom:4,fontWeight:600}},"數量"),
           React.createElement("input",{type:"number",min:"1",value:qty,onChange:function(e){setQty(e.target.value);},style:INP})),
@@ -842,6 +869,7 @@ function DraggableList(props){
   var startYRef=useRef(0);
   var draggingRef=useRef(false);
   var shiftAmountRef=useRef(0);
+  var dragYRef=useRef(0); // 拖曳中的位移只存在 ref、直接改被拖曳卡片的 transform，不再每一幀都 setState 讓整個清單重繪
   var staticPosRef=useRef({}); // 拖曳開始那一刻，每張卡片「還沒被位移前」的原始位置快照，拖曳過程中判斷插入點都用這份快照，不要跟正在做視覺位移的卡片互相干擾
   var rafRef=useRef(null);
   var pendingMoveRef=useRef(null);
@@ -872,7 +900,8 @@ function DraggableList(props){
     }
     draggingRef.current=true;
     startYRef.current=e.clientY;
-    setDragIndex(i);setDragY(0);setOverIndex(i);
+    dragYRef.current=0;
+    setDragIndex(i);setOverIndex(i);
     // 拖曳開始的當下，先把每張卡片目前（尚未套用任何位移）的實際位置記錄下來，整個拖曳過程都用這份快照做判斷，
     // 不要在拖曳中重複去讀取 DOM 位置——因為那時候其他卡片可能已經因為視覺讓位效果被位移過，讀到的會是不準確、還會互相干擾的數字
     var snap={};
@@ -895,7 +924,10 @@ function DraggableList(props){
     var e=pendingMoveRef.current;
     if(!e||!draggingRef.current||dragIndex===null)return;
     var deltaY=e.clientY-startYRef.current;
-    setDragY(deltaY);
+    dragYRef.current=deltaY;
+    var dId=items[dragIndex]&&items[dragIndex].id;
+    var mv=selected.size>0?Array.from(selected):(dId?[dId]:[]);
+    mv.forEach(function(id){var nd=itemNodes.current[id];if(nd)nd.style.transform="translateY("+deltaY+"px)"+(id===dId?" scale(1.02)":"");});
     var elUnder=document.elementFromPoint(e.clientX,e.clientY);
     var tabEl=elUnder&&elUnder.closest?elUnder.closest("[data-day-tab]"):null;
     if(tabEl){
@@ -939,7 +971,8 @@ function DraggableList(props){
     }
     if(actionTaken&&selected.size>0)setSelected(new Set());
     if(onDragHoverTab)onDragHoverTab(null);
-    setDragIndex(null);setDragY(0);setOverIndex(null);
+    dragYRef.current=0;
+    setDragIndex(null);setOverIndex(null);
     if(onDragCardEnd)onDragCardEnd();
   }
   return React.createElement("div",{style:{display:"flex",flexDirection:"column",gap:8}},
@@ -959,8 +992,8 @@ function DraggableList(props){
         else if(overIndex!==null&&overIndex<dragIndex&&i>=overIndex&&i<dragIndex)shiftPx=shiftAmountRef.current;
       }
       // 多選拖曳時，被選中的其他卡片要跟著手指一起視覺移動，不然看起來像沒有一起拖動
-      var transform=isMoving?("translateY("+dragY+"px)"+(isDragging?" scale(1.02)":"")):(shiftPx?"translateY("+shiftPx+"px)":"none");
-      return React.createElement("div",{key:loc.id,ref:function(node){if(node)itemNodes.current[loc.id]=node;else delete itemNodes.current[loc.id];},style:{opacity:isMoving?.9:1,outline:isOver?"2px dashed "+C.teal:"none",borderRadius:14,transition:isMoving?"none":"outline .1s, transform .15s",transform:transform,boxShadow:isMoving?"0 8px 18px rgba(78,85,92,.25)":"none",position:"relative",zIndex:isMoving?50:"auto"}},
+      var transform=isMoving?("translateY("+dragYRef.current+"px)"+(isDragging?" scale(1.02)":"")):(shiftPx?"translateY("+shiftPx+"px)":"none");
+      return React.createElement("div",{key:loc.id,ref:function(node){if(node)itemNodes.current[loc.id]=node;else delete itemNodes.current[loc.id];},style:{opacity:isMoving?.9:1,outline:isOver?"2px dashed "+C.teal:"none",borderRadius:14,transition:isMoving?"none":"outline .1s, transform .15s",willChange:isMoving?"transform":"auto",transform:transform,boxShadow:isMoving?"0 8px 18px rgba(78,85,92,.25)":"none",position:"relative",zIndex:isMoving?50:"auto"}},
         React.createElement("div",{style:{position:"relative"}},
           React.createElement("div",{onClick:function(e){toggleSelect(loc.id,e);},style:{position:"absolute",top:8,left:-8,zIndex:10,width:18,height:18,borderRadius:4,border:"2px solid "+(isSel?C.teal:C.border),background:isSel?C.teal:C.white,cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center",fontSize:10,color:C.white,boxShadow:"0 1px 4px rgba(0,0,0,.12)"}},isSel?"✓":""),
           renderCard(loc,i,{isSelected:isSel,dragHandleProps:handleProps})),
@@ -1018,7 +1051,7 @@ function SpotCard(props){
               React.createElement("img",{src:loc.image,alt:"",onClick:function(){setImgEnlarged(true);},style:{width:"100%",maxHeight:140,objectFit:"cover",borderRadius:8,cursor:"pointer",display:"block"}}),
               imgEnlarged?React.createElement("div",{onClick:function(){setImgEnlarged(false);},style:{position:"fixed",inset:0,background:"rgba(0,0,0,.85)",zIndex:9000,display:"flex",alignItems:"center",justifyContent:"center",padding:16}},React.createElement("img",{src:loc.image,alt:"",style:{maxWidth:"100%",maxHeight:"90vh",borderRadius:12,objectFit:"contain"}})):null):null,
             loc.notes?React.createElement("div",null,
-              React.createElement("div",{style:Object.assign({fontSize:11,color:C.mid,lineHeight:1.5,whiteSpace:"pre-wrap",marginTop:1},expanded?{}:{display:"-webkit-box",WebkitLineClamp:3,WebkitBoxOrient:"vertical",overflow:"hidden"})},loc.notes),
+              React.createElement("div",{style:Object.assign({fontSize:11,color:C.mid,lineHeight:1.5,whiteSpace:"pre-wrap",marginTop:1,wordBreak:"break-word"},expanded?{}:{display:"-webkit-box",WebkitLineClamp:3,WebkitBoxOrient:"vertical",overflow:"hidden"})},linkifyText(loc.notes)),
               notesLong?React.createElement("button",{onClick:function(){setExpanded(function(v){return !v;});},style:{fontSize:10,color:C.teal,background:"none",border:"none",cursor:"pointer",padding:"2px 0",fontWeight:600}},expanded?"收起 ▲":"展開 ▼"):null):null,
             loc.addedBy?React.createElement("div",{style:{fontSize:10,color:C.teal,marginTop:1}},"👤 "+loc.addedBy):null,
             loc.estCost?React.createElement("div",{style:{marginTop:3}},React.createElement("span",{style:{fontSize:10,color:"#5A9A7A",fontWeight:600,background:"#EAF5EE",borderRadius:5,padding:"1px 6px"}},"💰 "+loc.estCost+" "+(loc.estCurrency||"TWD")+(loc.costUnit==="perPerson"?"/人":""))):null,
@@ -1109,7 +1142,7 @@ function EditModal(props){
   return React.createElement(React.Fragment,null,
     showConfirm?React.createElement(ConfirmDialog,{msg:"確定要刪除「"+spot.name+"」？",onOk:function(){onDelete(spot.id);},onCancel:function(){setShowConfirm(false);}}):null,
     React.createElement("div",{style:{position:"fixed",inset:0,background:"rgba(78,85,92,.5)",zIndex:3000,display:"flex",alignItems:"flex-end",justifyContent:"center"},onClick:function(e){if(e.target===e.currentTarget)onClose();}},
-      React.createElement("div",{style:{background:C.light,width:"100%",maxWidth:480,borderRadius:"22px 22px 0 0",maxHeight:"90vh",overflowY:"auto",paddingBottom:"calc(32px + env(safe-area-inset-bottom, 0px))"}},
+      React.createElement("div",{style:{background:C.light,width:"100%",maxWidth:SHEETW(),borderRadius:"22px 22px 0 0",maxHeight:"90vh",overflowY:"auto",paddingBottom:"calc(32px + env(safe-area-inset-bottom, 0px))"}},
         React.createElement("div",{style:{background:C.white,padding:"14px 16px",borderRadius:"22px 22px 0 0",borderBottom:"1px solid "+C.border,position:"sticky",top:0,zIndex:10,display:"flex",justifyContent:"space-between",alignItems:"center"}},
           React.createElement("span",{style:{fontSize:16,fontWeight:700,color:C.navy}},"編輯地點"),
           React.createElement("button",{onClick:onClose,style:{background:"none",border:"none",fontSize:22,cursor:"pointer",color:C.mid}},"×")),
@@ -1209,7 +1242,7 @@ function AddSpotModal(props){
   function queryAI(){if(!name.trim())return;setAiLoading(true);setAiDone(false);fetchAIDetail(name.trim(),city.trim()).then(function(ai){setAiLoading(false);setAiDone(true);if(ai){var parts=[];if(ai.status)parts.push("📍 "+ai.status);if(ai.tips)parts.push("💡 "+ai.tips);if(parts.length)setNotes(parts.join("\n"));if(ai.hours&&!hours)setHours(ai.hours);if(ai.lat&&ai.lng&&!latStr){setLatStr(String(ai.lat));setLngStr(String(ai.lng));setGmapUrl("https://www.google.com/maps/search/?api=1&query="+encodeURIComponent(name+(city?" "+city:"")));}}});}
   function save(){if(!name.trim())return;var latN=latStr?parseFloat(latStr):null,lngN=lngStr?parseFloat(lngStr):null;var ecN=estCost?parseFloat(estCost):null;var gUrl=gmapUrl||"https://www.google.com/maps/search/?api=1&query="+encodeURIComponent(name+(city?" "+city:""));onSave({id:uid(),name:name.trim(),mainCat:mainCat,subCat:subCat,day:UNASSIGNED_TAB,addedBy:addedBy,notes:notes,hours:hours,checkIn:checkIn,checkOut:checkOut,image:image,status:"active",mustBy:[],order:Date.now(),lat:latN&&!isNaN(latN)?latN:null,lng:lngN&&!isNaN(lngN)?lngN:null,city:city,gmapUrl:gUrl,estCost:ecN&&!isNaN(ecN)?ecN:null,estCurrency:estCurrency,costUnit:costUnit,floor:null,floors:floors,brands:null});}
   return React.createElement("div",{style:{position:"fixed",inset:0,background:"rgba(78,85,92,.5)",zIndex:3000,display:"flex",alignItems:"flex-end",justifyContent:"center"},onClick:function(e){if(e.target===e.currentTarget)onClose();}},
-    React.createElement("div",{style:{background:C.light,width:"100%",maxWidth:480,borderRadius:"22px 22px 0 0",maxHeight:"90vh",overflowY:"auto",paddingBottom:"calc(32px + env(safe-area-inset-bottom, 0px))"}},
+    React.createElement("div",{style:{background:C.light,width:"100%",maxWidth:SHEETW(),borderRadius:"22px 22px 0 0",maxHeight:"90vh",overflowY:"auto",paddingBottom:"calc(32px + env(safe-area-inset-bottom, 0px))"}},
       React.createElement("div",{style:{background:C.white,padding:"14px 16px",borderRadius:"22px 22px 0 0",borderBottom:"1px solid "+C.border,position:"sticky",top:0,zIndex:10,display:"flex",justifyContent:"space-between",alignItems:"center"}},
         React.createElement("span",{style:{fontSize:16,fontWeight:700,color:C.navy}},"新增地點"),
         React.createElement("button",{onClick:onClose,style:{background:"none",border:"none",fontSize:22,cursor:"pointer",color:C.mid}},"×")),
@@ -1333,7 +1366,7 @@ function FlightEditModal(props){
   function upd(field,val){setDraft(function(d){var n=Object.assign({},d);n[field]=val;return n;});}
   function doSave(){onSave(draft);}
   return React.createElement("div",{style:{position:"fixed",inset:0,background:"rgba(78,85,92,.5)",zIndex:6000,display:"flex",alignItems:"flex-end",justifyContent:"center"},onClick:function(e){if(e.target===e.currentTarget)onClose();}},
-    React.createElement("div",{style:{background:C.light,width:"100%",maxWidth:480,borderRadius:"22px 22px 0 0",maxHeight:"88vh",overflowY:"auto",paddingBottom:"calc(28px + env(safe-area-inset-bottom, 0px))"}},
+    React.createElement("div",{style:{background:C.light,width:"100%",maxWidth:SHEETW(),borderRadius:"22px 22px 0 0",maxHeight:"88vh",overflowY:"auto",paddingBottom:"calc(28px + env(safe-area-inset-bottom, 0px))"}},
       React.createElement("div",{style:{background:C.white,padding:"14px 16px",borderRadius:"22px 22px 0 0",borderBottom:"1px solid "+C.border,position:"sticky",top:0,zIndex:10,display:"flex",justifyContent:"space-between",alignItems:"center"}},
         React.createElement("span",{style:{fontSize:16,fontWeight:700,color:C.navy}},"✈️ "+(initialData&&initialData._new?"新增航段":"編輯航段")),
         React.createElement("button",{onClick:onClose,style:{background:"none",border:"none",fontSize:22,cursor:"pointer",color:C.mid}},"×")),
@@ -1451,6 +1484,8 @@ export default function App(){
   var viewerMode=!!window.__viewerCode;
   var viewMapRef=useRef({});var viewTimersRef=useRef({});
   var appViewS=useState(window.__viewerCode?"tripDetail":"tripList");var appView=appViewS[0];var setAppView=appViewS[1];
+  var vwS=useState(window.innerWidth);var setVw=vwS[1];
+  useEffect(function(){function on(){setVw(window.innerWidth);}window.addEventListener("resize",on);window.addEventListener("orientationchange",on);return function(){window.removeEventListener("resize",on);window.removeEventListener("orientationchange",on);};},[]);
   var wishlistS=useState([]);var wishlist=wishlistS[0];var setWishlist=wishlistS[1];
   var documentsS=useState({});var documents=documentsS[0];var setDocuments=documentsS[1];
   var docFoldersS=useState(DOC_FOLDERS.slice());var docFolders=docFoldersS[0];var setDocFolders=docFoldersS[1];
@@ -3105,6 +3140,7 @@ export default function App(){
   // ── 天數頁籤：觸控拖曳重新排序（用移動門檻避免跟橫向捲動衝突）──
   var tabPointerStartRef=useRef(null);
   var tabDragActiveRef=useRef(false);
+  var tabLongPressRef=useRef(null);
   function reorderDays(src,d){
     if(src===d||d===UNASSIGNED_TAB||src===UNASSIGNED_TAB)return;
     var order=Array.from({length:totalDays},function(_,i){return i+1;});
@@ -3118,19 +3154,40 @@ export default function App(){
       if((cs?cs.id:"")!==(cd?cd.id:""))showCopyToast("這一天移到「"+(cd&&cd.name?cd.name:"未設定城市")+"」的日期範圍，景點之後會算在那個城市");
     }
   }
+  function clearTabTimer(){if(tabLongPressRef.current){clearTimeout(tabLongPressRef.current);tabLongPressRef.current=null;}}
+  // 觸控／手寫筆：要「長按約 0.45 秒」才會進入拖曳排序，一般左右滑動只會捲動頁籤，不會誤把天數對調；滑鼠維持移動超過門檻就拖曳
   function onTabPointerDown(e,d){
-    tabPointerStartRef.current={x:e.clientX,y:e.clientY,day:d};
+    clearTabTimer();
+    var isMouse=e.pointerType==="mouse";
+    var pid=e.pointerId,el=e.currentTarget;
+    tabPointerStartRef.current={x:e.clientX,y:e.clientY,day:d,mouse:isMouse};
     tabDragActiveRef.current=false;
     tabDragSrcDay.current=d;
-    try{e.currentTarget.setPointerCapture(e.pointerId);}catch(err){}
+    if(!isMouse&&d!==UNASSIGNED_TAB){
+      tabLongPressRef.current=setTimeout(function(){
+        tabLongPressRef.current=null;
+        if(!tabPointerStartRef.current)return;
+        tabDragActiveRef.current=true;
+        setDraggingTabDay(d);
+        try{if(navigator.vibrate)navigator.vibrate(15);}catch(err){}
+        try{el.setPointerCapture(pid);}catch(err){}
+      },450);
+    }else{
+      try{el.setPointerCapture(pid);}catch(err){}
+    }
   }
   function onTabPointerMove(e){
     var start=tabPointerStartRef.current;
     if(!start)return;
     var dx=e.clientX-start.x,dy=e.clientY-start.y;
     if(!tabDragActiveRef.current){
-      if(Math.abs(dx)<10&&Math.abs(dy)<10)return; // 未超過門檻，讓瀏覽器繼續處理橫向捲動
-      if(start.day===UNASSIGNED_TAB)return; // 未分配頁籤不可拖曳排序
+      if(!start.mouse){
+        // 還沒長按成功就開始移動＝使用者想捲動，放棄這次拖曳
+        if(Math.abs(dx)>8||Math.abs(dy)>8){clearTabTimer();tabPointerStartRef.current=null;}
+        return;
+      }
+      if(Math.abs(dx)<10&&Math.abs(dy)<10)return;
+      if(start.day===UNASSIGNED_TAB)return;
       tabDragActiveRef.current=true;
       setDraggingTabDay(start.day);
     }
@@ -3145,14 +3202,28 @@ export default function App(){
     }
   }
   function onTabPointerUp(e){
+    clearTabTimer();
     var start=tabPointerStartRef.current;
-    if(start&&tabDragActiveRef.current&&dropTargetDay!=null){
+    if(start&&tabDragActiveRef.current&&dropTargetDay!=null&&dropTargetDay!==start.day){
       reorderDays(start.day,dropTargetDay);
     }
     tabPointerStartRef.current=null;
     tabDragActiveRef.current=false;
     setDraggingTabDay(null);setDropTargetDay(null);tabDragSrcDay.current=null;
   }
+  function onTabPointerCancel(e){
+    clearTabTimer();
+    tabPointerStartRef.current=null;
+    tabDragActiveRef.current=false;
+    setDraggingTabDay(null);setDropTargetDay(null);tabDragSrcDay.current=null;
+  }
+  // 長按拖曳天數頁籤時，擋掉瀏覽器的橫向捲動，避免手指一動頁籤列跟著跑
+  useEffect(function(){
+    if(draggingTabDay==null)return;
+    function stop(ev){if(ev.cancelable)ev.preventDefault();}
+    document.addEventListener("touchmove",stop,{passive:false});
+    return function(){document.removeEventListener("touchmove",stop);};
+  },[draggingTabDay]);
   function onDragHoverTab(day){
     if(day==null){setDropTargetDay(null);return;}
     setDropTargetDay(day===UNASSIGNED_TAB?UNASSIGNED_TAB:Number(day));
@@ -3262,7 +3333,7 @@ export default function App(){
       React.createElement("button",{onClick:createTrip,style:{position:"fixed",right:20,bottom:"calc(20px + env(safe-area-inset-bottom, 0px))",width:52,height:52,borderRadius:"50%",border:"none",background:C.navy,color:C.white,fontSize:26,cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center",boxShadow:"0 4px 14px rgba(78,85,92,.4)"}},"+"));
   }
 
-  return React.createElement("div",{style:{width:"100%",maxWidth:480,margin:"0 auto",fontFamily:"-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif",background:C.light,height:"100dvh",display:"flex",flexDirection:"column",overflow:"hidden",boxShadow:"0 0 40px rgba(0,0,0,.08)"}},
+  return React.createElement("div",{style:{width:"100%",maxWidth:APPW(),margin:"0 auto",fontFamily:"-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif",background:C.light,height:"100dvh",display:"flex",flexDirection:"column",overflow:"hidden",boxShadow:"0 0 40px rgba(0,0,0,.08)"}},
     copyToast?React.createElement(CopyToast,{text:copyToast}):null,
     delTripConfirm?React.createElement(ConfirmDialog,{msg:"確定要刪除「"+delTripConfirm.name+"」？此計畫所有地點將一併刪除。",onOk:function(){deleteTrip(delTripConfirm.id);},onCancel:function(){setDelTripConfirm(null);},okLabel:"確定刪除"}):null,
     friendArchiveConfirm?React.createElement(ConfirmDialog,{msg:"「"+friendArchiveConfirm.name+"」還有帳務尚未結清（"+(function(){var net=friendNetBalance(friendArchiveConfirm.id);return net>0?("應收 NT$"+net.toFixed(0)):("應付 NT$"+(-net).toFixed(0));})()+"）。\n\n移除後這個人不會出現在旅伴名單裡，但記帳資料會保留，餘額仍會照常計算，之後可以到「已封存的旅伴」找到他並取消封存。",onOk:function(){archiveFriend(friendArchiveConfirm.id);setFriendArchiveConfirm(null);},onCancel:function(){setFriendArchiveConfirm(null);},okLabel:"移除（保留帳務資料）"}):null,
@@ -3448,10 +3519,10 @@ export default function App(){
     // Tab bar
     React.createElement("div",{style:{flexShrink:0,background:C.white,borderTop:"1px solid "+C.skyblue,zIndex:300}},
       React.createElement("div",{style:{display:"flex",gap:2,overflowX:"auto",scrollbarWidth:"none",borderBottom:"1px solid "+C.skyblue+"88",padding:"5px 8px 3px"}},
-        React.createElement("button",{onClick:function(){setActiveDay(UNASSIGNED_TAB);},"data-day-tab":UNASSIGNED_TAB,onPointerDown:function(e){onTabPointerDown(e,UNASSIGNED_TAB);},onPointerMove:onTabPointerMove,onPointerUp:onTabPointerUp,onPointerCancel:onTabPointerUp,style:{flexShrink:0,minWidth:52,padding:"5px 6px",borderRadius:9,border:dropTargetDay===UNASSIGNED_TAB?"2px solid "+C.teal:"2px solid transparent",background:dropTargetDay===UNASSIGNED_TAB?"#D8F0E8":(activeDay===UNASSIGNED_TAB?C.teal:"transparent"),color:dropTargetDay===UNASSIGNED_TAB?C.navy:(activeDay===UNASSIGNED_TAB?C.white:C.mid),cursor:"pointer",display:"flex",flexDirection:"column",alignItems:"center",gap:1,userSelect:"none",touchAction:"pan-x"}},
+        React.createElement("button",{onClick:function(){setActiveDay(UNASSIGNED_TAB);},"data-day-tab":UNASSIGNED_TAB,onPointerDown:function(e){onTabPointerDown(e,UNASSIGNED_TAB);},onPointerMove:onTabPointerMove,onPointerUp:onTabPointerUp,onPointerCancel:onTabPointerCancel,style:{flexShrink:0,minWidth:52,padding:"5px 6px",borderRadius:9,border:dropTargetDay===UNASSIGNED_TAB?"2px solid "+C.teal:"2px solid transparent",background:dropTargetDay===UNASSIGNED_TAB?"#D8F0E8":(activeDay===UNASSIGNED_TAB?C.teal:"transparent"),color:dropTargetDay===UNASSIGNED_TAB?C.navy:(activeDay===UNASSIGNED_TAB?C.white:C.mid),cursor:"pointer",display:"flex",flexDirection:"column",alignItems:"center",gap:1,userSelect:"none",touchAction:"pan-x"}},
           React.createElement("span",{style:{fontSize:10,fontWeight:activeDay===UNASSIGNED_TAB?700:500,whiteSpace:"nowrap"}},"📦未分"),
           unassignedCount>0?React.createElement("span",{style:{fontSize:8,background:activeDay===UNASSIGNED_TAB?C.white+"44":C.skyblue,color:activeDay===UNASSIGNED_TAB?C.white:C.teal,borderRadius:6,padding:"0 4px",fontWeight:600}},unassignedCount):null),
-        days.map(function(d){var act=d===activeDay,cnt=dayLocs(d).length,isDropTarget=dropTargetDay===d,isTabSrc=draggingTabDay===d;var lbl=getDayLabel(d),isObj=typeof lbl==="object";return React.createElement("button",{key:d,onClick:function(){setActiveDay(d);},"data-day-tab":d,onPointerDown:function(e){onTabPointerDown(e,d);},onPointerMove:onTabPointerMove,onPointerUp:onTabPointerUp,onPointerCancel:onTabPointerUp,style:{flexShrink:0,minWidth:isObj?64:46,padding:"5px 6px",borderRadius:9,border:isDropTarget?"2px solid "+C.teal:"2px solid transparent",background:isDropTarget?"#D8F0E8":(act?C.teal:(isTabSrc?"rgba(127,165,164,.2)":"transparent")),color:isDropTarget?C.navy:(act?C.white:C.mid),cursor:"pointer",display:"flex",flexDirection:"column",alignItems:"center",gap:1,userSelect:"none",opacity:isTabSrc?.5:1,touchAction:"pan-x"}},
+        days.map(function(d){var act=d===activeDay,cnt=dayLocs(d).length,isDropTarget=dropTargetDay===d,isTabSrc=draggingTabDay===d;var lbl=getDayLabel(d),isObj=typeof lbl==="object";return React.createElement("button",{key:d,onClick:function(){setActiveDay(d);},"data-day-tab":d,onPointerDown:function(e){onTabPointerDown(e,d);},onPointerMove:onTabPointerMove,onPointerUp:onTabPointerUp,onPointerCancel:onTabPointerCancel,style:{flexShrink:0,minWidth:isObj?64:46,padding:"5px 6px",borderRadius:9,border:isDropTarget?"2px solid "+C.teal:"2px solid transparent",background:isDropTarget?"#D8F0E8":(act?C.teal:(isTabSrc?"rgba(127,165,164,.2)":"transparent")),color:isDropTarget?C.navy:(act?C.white:C.mid),cursor:"pointer",display:"flex",flexDirection:"column",alignItems:"center",gap:1,userSelect:"none",opacity:isTabSrc?.5:1,touchAction:"pan-x"}},
             isObj?[React.createElement("span",{key:"a",style:{fontSize:10,fontWeight:act||isDropTarget?700:500,whiteSpace:"nowrap"}},lbl.line1),React.createElement("span",{key:"b",style:{fontSize:8,opacity:.85,whiteSpace:"nowrap"}},lbl.line2)]:React.createElement("span",{style:{fontSize:11,fontWeight:act||isDropTarget?700:500,whiteSpace:"nowrap"}},lbl),
             cityOfDay(d)?React.createElement("span",{style:{fontSize:8,opacity:.9,whiteSpace:"nowrap",maxWidth:62,overflow:"hidden",textOverflow:"ellipsis"}},"📍"+cityOfDay(d).name):null,
             cnt>0?React.createElement("span",{style:{fontSize:8,background:act?C.white+"44":C.skyblue,color:act?C.white:C.teal,borderRadius:6,padding:"0 4px",fontWeight:600}},cnt):null);}),
@@ -3468,7 +3539,7 @@ export default function App(){
     editSpot?React.createElement(EditModal,{spot:editSpot,friends:friends,onSave:saveLoc,onDelete:delLoc,onClose:function(){setEditSpot(null);}}):null,
     dayPick?React.createElement(DayPicker,{loc:dayPick,totalDays:totalDays,onAssign:assignDay,onAddDay:function(){setTotalDays(function(n){return n+1;});},onClose:function(){setDayPick(null);},getDayLabel:getDayLabel}):null,
     flightEditDir?React.createElement(FlightEditModal,{key:String(flightEditDir),initialData:flightEditInitial(),onSave:saveFlightSeg,onDelete:deleteFlightSeg,onClose:function(){setFlightEditDir(null);flightsOpenRef.current=true;setFlightsOpen(true);},onOpenLedger:function(){setFlightEditDir(null);setExpenseTab("expenses");setShowExchange(true);}}):null,
-    wishlistEdit?React.createElement(WishlistItemModal,{item:wishlistEdit,onSave:saveWishlistItem,onDelete:deleteWishlistItem,onClose:function(){setWishlistEdit(null);}}):null,
+    wishlistEdit?React.createElement(WishlistItemModal,{item:wishlistEdit,totalDays:totalDays,getDayLabel:getDayLabel,defaultDay:(!wishlistEdit.id&&!isUnassignedTab&&view==="plan")?Number(activeDay):null,onSave:saveWishlistItem,onDelete:deleteWishlistItem,onClose:function(){setWishlistEdit(null);}}):null,
     expenseEdit?React.createElement(ExpenseModal,{onAskPersonal:function(it){setPersonalConfirm(it);},item:expenseEdit,friends:friends,locs:locs,cities:cities,onSave:saveExpense,onDelete:deleteExpense,onClose:function(){setExpenseEdit(null);}}):null,
     dayOverview!=null?(function(){
       var d=Math.min(Math.max(1,dayOverview),totalDays);
@@ -3497,7 +3568,7 @@ export default function App(){
       if(pl.city&&pl.city.lodging)kids.push(React.createElement("div",{key:"cl",style:sec},"🏨 住宿："+pl.city.lodging));
       pl.wish.forEach(function(w){kids.push(React.createElement("div",{key:"w"+w.id,style:sec},"🛍️ 記得買："+w.name));});
       return React.createElement("div",{style:{position:"fixed",inset:0,background:"rgba(78,85,92,.6)",zIndex:8800,display:"flex",alignItems:"flex-end",justifyContent:"center"},onClick:function(e){if(e.target===e.currentTarget)setDayOverview(null);}},
-        React.createElement("div",{style:{background:C.light,width:"100%",maxWidth:480,borderRadius:"22px 22px 0 0",maxHeight:"88vh",display:"flex",flexDirection:"column"}},
+        React.createElement("div",{style:{background:C.light,width:"100%",maxWidth:SHEETW(),borderRadius:"22px 22px 0 0",maxHeight:"88vh",display:"flex",flexDirection:"column"}},
           React.createElement("div",{style:{background:C.white,padding:"10px 8px",borderRadius:"22px 22px 0 0",borderBottom:"1px solid "+C.border,display:"flex",alignItems:"center",justifyContent:"space-between",flexShrink:0}},
             navBtn("◀",d-1,d<=1),
             React.createElement("div",{style:{textAlign:"center",minWidth:0}},
@@ -3527,7 +3598,7 @@ export default function App(){
 
     // 🛍️ 願望清單
     showWishlist?React.createElement("div",{style:{position:"fixed",inset:0,background:"rgba(78,85,92,.6)",zIndex:8500,display:"flex",alignItems:"flex-end",justifyContent:"center"},onClick:function(e){if(e.target===e.currentTarget)setShowWishlist(false);}},
-      React.createElement("div",{style:{background:C.light,width:"100%",maxWidth:480,borderRadius:"22px 22px 0 0",maxHeight:"85vh",display:"flex",flexDirection:"column"}},
+      React.createElement("div",{style:{background:C.light,width:"100%",maxWidth:SHEETW(),borderRadius:"22px 22px 0 0",maxHeight:"85vh",display:"flex",flexDirection:"column"}},
         React.createElement("div",{style:{background:C.white,padding:"14px 16px",borderRadius:"22px 22px 0 0",borderBottom:"1px solid "+C.border,display:"flex",justifyContent:"space-between",alignItems:"center",flexShrink:0}},
           React.createElement("span",{style:{fontSize:16,fontWeight:700,color:C.navy}},"🛍️ 願望清單"),
           React.createElement("div",{style:{display:"flex",alignItems:"center",gap:8}},
@@ -3561,7 +3632,7 @@ export default function App(){
 
     // 🎒 行李清單
     showPacking?React.createElement("div",{style:{position:"fixed",inset:0,background:"rgba(78,85,92,.6)",zIndex:8500,display:"flex",alignItems:"flex-end",justifyContent:"center"},onClick:function(e){if(e.target===e.currentTarget)setShowPacking(false);}},
-      React.createElement("div",{style:{background:C.light,width:"100%",maxWidth:480,borderRadius:"22px 22px 0 0",maxHeight:"85vh",display:"flex",flexDirection:"column"}},
+      React.createElement("div",{style:{background:C.light,width:"100%",maxWidth:SHEETW(),borderRadius:"22px 22px 0 0",maxHeight:"85vh",display:"flex",flexDirection:"column"}},
         React.createElement("div",{style:{background:C.white,padding:"14px 16px",borderRadius:"22px 22px 0 0",borderBottom:"1px solid "+C.border,display:"flex",justifyContent:"space-between",alignItems:"center",flexShrink:0}},
           React.createElement("span",{style:{fontSize:16,fontWeight:700,color:C.navy}},"🎒 行李清單"),
           React.createElement("button",{onClick:function(){setShowPacking(false);},style:{background:"none",border:"none",fontSize:22,cursor:"pointer",color:C.mid}},"×")),
@@ -3593,7 +3664,7 @@ export default function App(){
 
     // 📄 文件
     showDocuments?React.createElement("div",{style:{position:"fixed",inset:0,background:"rgba(78,85,92,.6)",zIndex:8500,display:"flex",alignItems:"flex-end",justifyContent:"center"},onClick:function(e){if(e.target===e.currentTarget){setShowDocuments(false);setDocFolderOpen(null);}}},
-      React.createElement("div",{style:{background:C.light,width:"100%",maxWidth:480,borderRadius:"22px 22px 0 0",maxHeight:"85vh",display:"flex",flexDirection:"column"}},
+      React.createElement("div",{style:{background:C.light,width:"100%",maxWidth:SHEETW(),borderRadius:"22px 22px 0 0",maxHeight:"85vh",display:"flex",flexDirection:"column"}},
         React.createElement("div",{style:{background:C.white,padding:"14px 16px",borderRadius:"22px 22px 0 0",borderBottom:"1px solid "+C.border,display:"flex",justifyContent:"space-between",alignItems:"center",flexShrink:0}},
           React.createElement("span",{style:{fontSize:16,fontWeight:700,color:C.navy}},docFolderOpen?"📄 "+docFolderOpen:"📄 文件"),
           React.createElement("div",{style:{display:"flex",alignItems:"center",gap:6}},
@@ -3662,7 +3733,7 @@ export default function App(){
 
     // 💰 記帳分帳（原本的即時匯率功能保留在裡面的「換算計算機」分頁）
     showExchange?React.createElement("div",{style:{position:"fixed",inset:0,background:"rgba(78,85,92,.6)",zIndex:8500,display:"flex",alignItems:"flex-end",justifyContent:"center"},onClick:function(e){if(e.target===e.currentTarget)setShowExchange(false);}},
-      React.createElement("div",{style:{background:C.light,width:"100%",maxWidth:480,borderRadius:"22px 22px 0 0",maxHeight:"85vh",display:"flex",flexDirection:"column"}},
+      React.createElement("div",{style:{background:C.light,width:"100%",maxWidth:SHEETW(),borderRadius:"22px 22px 0 0",maxHeight:"85vh",display:"flex",flexDirection:"column"}},
         React.createElement("div",{style:{background:C.white,padding:"14px 16px",borderRadius:"22px 22px 0 0",borderBottom:"1px solid "+C.border,display:"flex",justifyContent:"space-between",alignItems:"center",flexShrink:0}},
           React.createElement("span",{style:{fontSize:16,fontWeight:700,color:C.navy}},"💰 記帳分帳"),
           React.createElement("button",{onClick:function(){setShowExchange(false);},style:{background:"none",border:"none",fontSize:22,cursor:"pointer",color:C.mid}},"×")),
@@ -3825,7 +3896,7 @@ export default function App(){
       (function(){
         var sc=sortedCities();
         var countries=[];sc.forEach(function(c){var k=(c.country||"").trim();if(k&&countries.indexOf(k)<0)countries.push(k);});
-        return React.createElement("div", {style:{background:C.white,borderRadius:18,padding:16,width:"100%",maxWidth:480,maxHeight:"88vh",display:"flex",flexDirection:"column"}},
+        return React.createElement("div", {style:{background:C.white,borderRadius:18,padding:16,width:"100%",maxWidth:SHEETW(),maxHeight:"88vh",display:"flex",flexDirection:"column"}},
           React.createElement("div", {style:{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:4}},
             React.createElement("span", {style:{fontSize:15,fontWeight:700,color:C.navy}}, "🧭 路線總覽"),
             React.createElement("button", {onClick:function(){setShowRoute(false);}, style:{background:"none",border:"none",fontSize:24,cursor:"pointer",color:C.mid,minWidth:36,minHeight:36}}, "×")),
@@ -3859,7 +3930,7 @@ export default function App(){
         function up(p){setEditTransfer(Object.assign({},editTransfer,p));}
         var inp={width:"100%",padding:"9px 10px",border:"1.5px solid "+C.border,borderRadius:10,fontSize:13,boxSizing:"border-box",background:C.light,color:C.navy,outline:"none",minHeight:38};
         var lbl={fontSize:11,color:C.mid,fontWeight:600,marginBottom:3};
-        return React.createElement("div", {style:{background:C.white,borderRadius:18,padding:16,width:"100%",maxWidth:480,maxHeight:"90vh",display:"flex",flexDirection:"column"}},
+        return React.createElement("div", {style:{background:C.white,borderRadius:18,padding:16,width:"100%",maxWidth:SHEETW(),maxHeight:"90vh",display:"flex",flexDirection:"column"}},
           React.createElement("div", {style:{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:8}},
             React.createElement("span", {style:{fontSize:15,fontWeight:700,color:C.navy}}, transferModeIcon(t.mode)+" "+cityNameById(t.fromCityId)+" → "+cityNameById(t.toCityId)),
             React.createElement("button", {onClick:function(){setEditTransfer(null);}, style:{background:"none",border:"none",fontSize:24,cursor:"pointer",color:C.mid,minWidth:36,minHeight:36}}, "×")),
@@ -3896,7 +3967,7 @@ export default function App(){
             React.createElement("button",{onClick:function(){saveTransfer(t);},style:{flex:2,padding:"11px",minHeight:44,borderRadius:12,border:"none",background:C.teal,color:C.white,cursor:"pointer",fontSize:14,fontWeight:700}},"儲存")));
       })()) : null,
     showCities ? React.createElement("div", {style:{position:"fixed",inset:0,background:"rgba(78,85,92,.6)",zIndex:9000,display:"flex",alignItems:"center",justifyContent:"center",padding:16}, onClick:function(e){if(e.target===e.currentTarget)setShowCities(false);}},
-      React.createElement("div", {style:{background:C.white,borderRadius:18,padding:16,width:"100%",maxWidth:480,maxHeight:"88vh",display:"flex",flexDirection:"column"}},
+      React.createElement("div", {style:{background:C.white,borderRadius:18,padding:16,width:"100%",maxWidth:SHEETW(),maxHeight:"88vh",display:"flex",flexDirection:"column"}},
         React.createElement("div", {style:{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:6}},
           React.createElement("span", {style:{fontSize:15,fontWeight:700,color:C.navy}}, "📍 城市段"),
           React.createElement("button", {onClick:function(){setShowCities(false);}, style:{background:"none",border:"none",fontSize:24,cursor:"pointer",color:C.mid,minWidth:36,minHeight:36}}, "×")),
@@ -3960,7 +4031,7 @@ export default function App(){
           })()),
         React.createElement("button", {onClick:addCity,style:{marginTop:10,padding:"11px",borderRadius:12,border:"none",background:C.teal,color:C.white,cursor:"pointer",fontSize:14,fontWeight:700,minHeight:44}}, "＋ 新增城市"))) : null,
     showImportGmap ? React.createElement("div", {style:{position:"fixed",inset:0,background:"rgba(78,85,92,.6)",zIndex:9000,display:"flex",alignItems:"center",justifyContent:"center",padding:20}, onClick:function(e){if(e.target===e.currentTarget){setShowImportGmap(false);setGmapImportText("");setGmapImportResult(null);}}},
-      React.createElement("div", {style:{background:C.white,borderRadius:18,padding:20,width:"100%",maxWidth:480}},
+      React.createElement("div", {style:{background:C.white,borderRadius:18,padding:20,width:"100%",maxWidth:SHEETW()}},
         React.createElement("div", {style:{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:8}},
           React.createElement("span", {style:{fontSize:15,fontWeight:700,color:C.navy}}, "📥 從 Google Maps 匯入"),
           React.createElement("button", {onClick:function(){setShowImportGmap(false);setGmapImportText("");setGmapImportResult(null);}, style:{background:"none",border:"none",fontSize:22,cursor:"pointer",color:C.mid}}, "×")),
